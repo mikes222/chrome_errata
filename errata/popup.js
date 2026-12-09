@@ -37,7 +37,10 @@ async function injectPicker(tabId, { allFrames }) {
   const target = allFrames
     ? { tabId, allFrames: true, matchAboutBlank: true }
     : { tabId };
-  await chrome.scripting.executeScript({ target, files: ['picker.js'] });
+  await chrome.scripting.executeScript({
+    target,
+    files: ['picker-coordination.js', 'picker.js'],
+  });
 }
 
 async function callStart(tabId, { allFrames }) {

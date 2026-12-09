@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Errata",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "description": "Collect website text corrections like an editor's errata list: click any text, propose a correction, capture a screenshot, and export the proposals as a report.",
   "permissions": ["storage", "unlimitedStorage", "downloads", "tabs", "scripting"],
   "host_permissions": ["<all_urls>"],
@@ -27,7 +27,7 @@
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
-      "js": ["picker.js"],
+      "js": ["picker-coordination.js", "picker.js"],
       "run_at": "document_idle",
       "all_frames": true,
       "match_about_blank": true,

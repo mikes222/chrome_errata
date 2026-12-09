@@ -49,11 +49,27 @@ Click the extension icon → **Open report / export** (also reachable via
 | File | Purpose |
 | --- | --- |
 | `manifest.json` | Extension manifest (MV3) |
+| `picker-coordination.js` | Shared multi-frame claim/pause/epoch rules (also used by tests) |
 | `picker.js` | Element picker + correction editor (shadow DOM overlay) |
 | `service-worker.js` | Screenshot capture + storage writes |
 | `popup.html` / `popup.js` | Toolbar popup: start picking, open report |
 | `report.html` / `report.js` / `report.css` | Review, edit and export all proposals |
+| `tools/dialog-iframe-fixture.html` | Manual QA page (`showModal` + iframe dialogs) |
 | `icons/` | Extension icons (regenerate via `python tools/make_icon.py`) |
+
+## Tests
+
+Node-only regression for the iframe re-pick bug (pick → save → pick same text
+again). No browser or npm install required:
+
+```bash
+cd errata
+node tools/test-iframe-repick.mjs
+```
+
+This exercises `picker-coordination.js` (late `tc-claim` must not leave the
+iframe paused; the second open must succeed) and checks that the dialog/iframe
+fixtures + manifest script order are present.
 
 ## Notes & limitations
 

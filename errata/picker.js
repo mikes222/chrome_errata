@@ -7,6 +7,11 @@
   const FRAME_KEY = Math.random().toString(36).slice(2);
   const FRAME_MSG_SOURCE = 'errata-picker';
 
+  const Coord = (typeof globalThis !== 'undefined' && globalThis.ErrataCoordination) || null;
+  const frameState = Coord
+    ? Coord.createFrameState({ id: FRAME_KEY, isTop: false })
+    : null;
+
   let picking = false;
   let paused = false; // another frame owns the editor
   let editorOpen = false;
@@ -20,7 +25,36 @@
   let panel, panelHost, panelShadow; // <dialog> + inner div host for shadow (dialog can't attachShadow)
   let topLayerMode = 'none'; // 'popover' | 'none'
 
+  function syncFrameMeta() {
+    if (!frameState) return;
+    frameState.isTop = isTopFrame();
+    frameState.picking = picking;
+    frameState.paused = paused;
+    frameState.editorOpen = editorOpen;
+    frameState.panelOpen = !!(panel && panel.open);
+    frameState.closedEpoch = closedEpoch;
+    frameState.coordEpoch = coordEpoch;
+    frameState.activeOpenId = activeOpenId;
+    frameState.lastRemoteOpenId = lastRemoteOpenId;
+  }
+
+  function loadFrameMeta() {
+    if (!frameState) return;
+    paused = frameState.paused;
+    editorOpen = frameState.editorOpen;
+    closedEpoch = frameState.closedEpoch;
+    coordEpoch = frameState.coordEpoch;
+    activeOpenId = frameState.activeOpenId;
+    lastRemoteOpenId = frameState.lastRemoteOpenId;
+  }
+
   function nextEpoch() {
+    if (Coord && frameState) {
+      syncFrameMeta();
+      const e = Coord.nextEpoch(frameState);
+      coordEpoch = frameState.coordEpoch;
+      return e;
+    }
     coordEpoch += 1;
     return coordEpoch;
   }
@@ -387,11 +421,16 @@
   }
 
   function onClick(e) {
-    if (editorOpen) return;
-    // Nested frames pause while the top editor is open. After save, a late
-    // tc-claim can leave paused=true so the next click is swallowed — self-heal.
-    if (paused && !isTopFrame()) paused = false;
-    if (paused) return;
+    syncFrameMeta();
+    if (Coord && frameState) {
+      if (!Coord.canHandlePickClick(frameState)) return;
+      loadFrameMeta();
+    } else {
+      if (editorOpen) return;
+      // Nested frames: self-heal stale pause left by a late claim after save.
+      if (paused && !isTopFrame()) paused = false;
+      if (paused) return;
+    }
     const hit = pageElementFromPoint(e.clientX, e.clientY);
     if (!hit || isFrameElement(hit) || isOwnUi(hit)) return;
     suppress(e);
@@ -437,22 +476,30 @@
   }
 
   function handleEditorClosed(msg) {
-    const epoch = msg && msg.epoch;
-    if (epoch != null) closedEpoch = Math.max(closedEpoch, epoch);
-    // Ignore stale close for an older session if a newer editor is already open.
-    if (msg && msg.openId && activeOpenId && msg.openId !== activeOpenId && panel && panel.open) {
-      return;
-    }
-    paused = false;
-    // Satellite frames never own the top editor; always clear local locks.
-    // Top frame: only clear if the dialog is not open (avoid racing an in-progress open).
-    if (!isTopFrame() || !(panel && panel.open)) {
-      editorOpen = false;
-      remotePick = null;
-      currentEl = null;
-      if (!activeOpenId || (msg && msg.openId && msg.openId === activeOpenId)) {
-        activeOpenId = null;
-        lastRemoteOpenId = null;
+    syncFrameMeta();
+    if (Coord && frameState) {
+      const res = Coord.applyEditorClosed(frameState, msg || {});
+      loadFrameMeta();
+      if (!res.accepted) return;
+      if (!frameState.editorOpen) {
+        remotePick = null;
+        currentEl = null;
+      }
+    } else {
+      const epoch = msg && msg.epoch;
+      if (epoch != null) closedEpoch = Math.max(closedEpoch, epoch);
+      if (msg && msg.openId && activeOpenId && msg.openId !== activeOpenId && panel && panel.open) {
+        return;
+      }
+      paused = false;
+      if (!isTopFrame() || !(panel && panel.open)) {
+        editorOpen = false;
+        remotePick = null;
+        currentEl = null;
+        if (!activeOpenId || (msg && msg.openId && msg.openId === activeOpenId)) {
+          activeOpenId = null;
+          lastRemoteOpenId = null;
+        }
       }
     }
     if (picking) showTopLayer();
@@ -511,15 +558,18 @@
   }
 
   function pauseForOtherFrame(msg) {
-    // Ignore late claims from an editor session that already closed (common after save).
-    if (msg) {
+    syncFrameMeta();
+    if (Coord && frameState) {
+      const res = Coord.applyClaim(frameState, msg || {});
+      loadFrameMeta();
+      if (!res.accepted) return;
+    } else if (msg) {
+      // Fallback if coordination module failed to load.
       if (msg.epoch != null && msg.epoch <= closedEpoch) return;
-      if (msg.openId && activeOpenId && msg.openId !== activeOpenId && closedEpoch > 0) {
-        // Claim for a different open that isn't current — only pause if newer epoch.
-        if (msg.epoch == null || msg.epoch <= closedEpoch) return;
-      }
+    } else {
+      paused = true;
     }
-    paused = true;
+    if (!(Coord && frameState)) paused = true;
     clearHighlight();
     if (editorOpen && isTopFrame() && panel && panel.open) {
       // Don't tear down the top editor when a child claims briefly during handoff.
