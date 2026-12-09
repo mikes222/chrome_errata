@@ -11,14 +11,17 @@
     dialog::backdrop { background: rgba(0,0,0,.45); }
     iframe { width: 100%; height: 220px; border: 1px solid #999; border-radius: 6px; }
     .hint { color: #555; font-size: 0.9rem; }
+    ol.hint { padding-left: 1.2rem; }
   </style>
 </head>
 <body>
   <h1>Errata picker fixture</h1>
-  <p class="hint">
-    Load the unpacked Errata extension, open this file (or serve it), then
-    <strong>Pick text on this page</strong>. Try both targets below.
-  </p>
+  <ol class="hint">
+    <li>Load unpacked <code>errata/</code> (reload after each build).</li>
+    <li>Prefer serving this folder over <code>http://localhost</code> (or enable “Allow access to file URLs”).</li>
+    <li>Open the dialogs <strong>before</strong> clicking <strong>Pick text on this page</strong> (pick mode swallows clicks).</li>
+    <li>Hover/click the highlighted modal text; the correction panel should sit above the dialog.</li>
+  </ol>
 
   <p>Page body text you can pick: <em>the quick brown fox</em>.</p>
 
@@ -29,14 +32,17 @@
     <form method="dialog"><button value="close">Close</button></form>
   </dialog>
 
-  <h2>Same-origin iframe</h2>
-  <iframe id="child" title="same-origin modal iframe" srcdoc="
+  <h2>Same-origin iframe (file)</h2>
+  <iframe id="child" title="same-origin modal iframe" src="iframe-modal-child.html"></iframe>
+
+  <h2>Same-origin iframe (srcdoc)</h2>
+  <iframe id="child-srcdoc" title="srcdoc modal iframe" srcdoc="
     <!DOCTYPE html>
     <html><body style='font-family:system-ui;margin:12px'>
-      <p>Iframe body: <em>iframe plain text</em>.</p>
-      <button id='b'>Open iframe dialog</button>
+      <p>Srcdoc body: <em>srcdoc plain text</em>.</p>
+      <button id='b'>Open srcdoc dialog</button>
       <dialog id='d'>
-        <p>Iframe modal: <strong>fix iframe dialog text</strong>.</p>
+        <p>Srcdoc modal: <strong>fix srcdoc dialog text</strong>.</p>
         <form method='dialog'><button>Close</button></form>
       </dialog>
       <script>

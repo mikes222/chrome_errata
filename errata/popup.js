@@ -57,24 +57,28 @@ async function callStart(tabId, { allFrames }) {
 /**
  * Inject + start on the main frame (must succeed), then best-effort all frames.
  *
- * executeScript({ allFrames: true }) rejects when *any* subframe is opaque
- * (ads, sandboxed frames, error pages, etc.). Treating that as "page not
- * available" was a false positive on normal http(s) tabs.
+ * allFrames inject and start are independent: a failed inject into an opaque
+ * subframe must not skip starting frames that already have picker.js (manifest
+ * / prior inject), especially about:srcdoc children of the fixture.
  */
 async function startPickingOnTab(tabId) {
   await injectPicker(tabId, { allFrames: false });
-  await callStart(tabId, { allFrames: false });
   try {
     await injectPicker(tabId, { allFrames: true });
+  } catch {
+    // Opaque iframes can reject the whole allFrames inject; main is already loaded.
+  }
+
+  await callStart(tabId, { allFrames: false });
+  try {
     await callStart(tabId, { allFrames: true });
   } catch {
-    // Main frame is already picking; iframe inject is optional.
+    // Top frame also postMessages same-origin children as a fallback.
   }
 }
 
 startBtn.addEventListener('click', async () => {
   errEl.style.display = 'none';
-  // Prefer the window the user was in (popup attaches to that window).
   const [tab] =
     (await chrome.tabs.query({ active: true, currentWindow: true })) || [];
   if (!tab?.id) return;
@@ -88,7 +92,6 @@ startBtn.addEventListener('click', async () => {
     await startPickingOnTab(tab.id);
     window.close();
   } catch {
-    // Main-frame inject failed (e.g. built-in PDF viewer still on an https URL).
     errEl.style.display = 'block';
   }
 });

@@ -134,9 +134,14 @@
     ensureUI();
     if (topLayerMode === 'popover' && host.showPopover) {
       try {
-        if (!host.matches(':popover-open')) host.showPopover();
+        // Re-open to restack above a <dialog showModal> that entered the top
+        // layer after we first opened the popover (common iframe-modal flow).
+        if (host.matches(':popover-open')) host.hidePopover();
+        host.showPopover();
       } catch (_) {
-        /* already open or unsupported in this document */
+        try {
+          host.showPopover();
+        } catch (__) { /* unsupported in this document */ }
       }
     }
   }
@@ -313,11 +318,28 @@
     }
   }
 
-  function startPicking({ showStartToast = true } = {}) {
+  const FRAME_MSG_SOURCE = 'errata-picker';
+
+  /** Same-origin iframes (incl. about:srcdoc) — works even if allFrames executeScript skipped them. */
+  function postToSameOriginFrames(type) {
+    if (!isTopFrame()) return;
+    const payload = { source: FRAME_MSG_SOURCE, type };
+    for (const frame of document.querySelectorAll('iframe, frame')) {
+      try {
+        frame.contentWindow?.postMessage(payload, '*');
+      } catch (_) { /* cross-origin or detached */ }
+    }
+  }
+
+  function startPicking({ showStartToast = true, fromParentRelay = false } = {}) {
     ensureUI();
     showTopLayer();
     paused = false;
-    if (picking) return;
+    if (picking) {
+      // Already picking — still restack above any dialog that opened since.
+      showTopLayer();
+      return;
+    }
     picking = true;
     window.addEventListener('mousemove', onMove, true);
     window.addEventListener('click', onClick, true);
@@ -329,9 +351,12 @@
     if (showStartToast && isTopFrame()) {
       showToast('Click a text to propose a correction. Esc to stop.');
     }
+    if (!fromParentRelay && isTopFrame()) {
+      postToSameOriginFrames('tc-start-pick');
+    }
   }
 
-  function stopPicking({ relayStop = false } = {}) {
+  function stopPicking({ relayStop = false, fromParentRelay = false } = {}) {
     picking = false;
     paused = false;
     window.removeEventListener('mousemove', onMove, true);
@@ -344,6 +369,9 @@
     closeEditor({ relayRelease: false });
     hideTopLayer();
     if (relayStop) relay('tc-stop-all');
+    if (!fromParentRelay && isTopFrame()) {
+      postToSameOriginFrames('tc-stop-pick');
+    }
   }
 
   function pauseForOtherFrame() {
@@ -495,10 +523,21 @@
     if (msg.type === 'tc-stop-all') {
       // Another frame hit Esc — stop locally without re-broadcasting.
       if (!msg.frameKey || msg.frameKey !== FRAME_KEY) {
-        stopPicking({ relayStop: false });
+        stopPicking({ relayStop: false, fromParentRelay: true });
       }
     }
   }
+
+  // Same-origin parent → child start/stop (covers about:srcdoc when allFrames inject is flaky).
+  window.addEventListener('message', (e) => {
+    const data = e.data;
+    if (!data || data.source !== FRAME_MSG_SOURCE) return;
+    if (data.type === 'tc-start-pick') {
+      startPicking({ showStartToast: false, fromParentRelay: true });
+    } else if (data.type === 'tc-stop-pick') {
+      stopPicking({ relayStop: false, fromParentRelay: true });
+    }
+  });
 
   // SW fans claim/release/stop out via executeScript → CustomEvent (works across origins).
   window.addEventListener('tc-frame-msg', (e) => handleFrameMsg(e.detail));

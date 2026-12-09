@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Errata iframe child</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 12px; }
+    dialog { border: 1px solid #ccc; border-radius: 8px; padding: 16px; }
+    dialog::backdrop { background: rgba(0,0,0,.45); }
+    button { padding: 6px 10px; }
+  </style>
+</head>
+<body>
+  <p>Iframe body: <em>iframe plain text</em>.</p>
+  <button id="b" type="button">Open iframe dialog</button>
+  <dialog id="d">
+    <p>Iframe modal: <strong>fix iframe dialog text</strong>.</p>
+    <form method="dialog"><button>Close</button></form>
+  </dialog>
+  <script>
+    document.getElementById('b').onclick = () => document.getElementById('d').showModal();
+  </script>
+</body>
+</html>
