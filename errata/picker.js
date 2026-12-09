@@ -702,19 +702,32 @@
     ensureEditorUI();
     if (!panel) return;
     const tryShow = () => {
+      // closeEditor used to set inline display:none after a non-open close path;
+      // showModal() still sets .open but CSS display:none keeps the dialog invisible.
+      panel.style.display = '';
+      panel.style.visibility = '';
       if (typeof panel.showModal === 'function') {
-        if (panel.open) panel.close();
+        if (panel.open) {
+          try {
+            panel.close();
+          } catch (_) { /* ignore */ }
+        }
+        panel.style.display = '';
         panel.showModal();
-        return true;
+        return !!panel.open;
       }
       panel.setAttribute('open', '');
       panel.style.display = 'block';
       return true;
     };
+    let shown = false;
     try {
-      tryShow();
+      shown = !!tryShow();
     } catch (_) {
-      // showModal can wedge after a prior close in some Chrome builds — recreate once.
+      shown = false;
+    }
+    if (!shown || (panel && !panel.open)) {
+      // showModal can wedge after a prior close — recreate once.
       try {
         if (panel && panel.parentNode) panel.parentNode.removeChild(panel);
       } catch (__) { /* ignore */ }
@@ -723,16 +736,17 @@
       panelShadow = null;
       ensureEditorUI();
       try {
-        tryShow();
+        shown = !!tryShow();
       } catch (___) {
-        if (panel) {
-          panel.setAttribute('open', '');
-          panel.style.display = 'block';
-        }
+        shown = false;
+      }
+      if (!shown && panel) {
+        panel.style.display = 'block';
+        panel.setAttribute('open', '');
       }
     }
-    focusProposalField();
-    publishDebugState();
+    publishDebugState(panel && panel.open ? 'editor-shown' : 'editor-show-failed');
+    if (panel && panel.open) focusProposalField();
   }
 
   function fillEditorForm(orig) {
@@ -853,15 +867,20 @@
     remotePick = null;
     if (panel) {
       try {
-        if (typeof panel.close === 'function' && panel.open) panel.close();
-        else {
+        if (typeof panel.close === 'function' && panel.open) {
+          panel.close();
+        } else {
           panel.removeAttribute('open');
-          panel.style.display = 'none';
         }
       } catch (_) {
-        panel.removeAttribute('open');
-        panel.style.display = 'none';
+        try {
+          panel.removeAttribute('open');
+        } catch (__) { /* ignore */ }
       }
+      // Never leave inline display:none on a <dialog> we reopen with showModal —
+      // that makes the next open invisible while .open/.editorOpen look fine.
+      panel.style.display = '';
+      panel.style.visibility = '';
     }
     if (wasOpen && relayRelease) broadcastEditorClosed(closingId, closingEpoch);
     else {
@@ -871,7 +890,7 @@
     // Re-arm after delegated save/close so nested frames can pick again without refresh.
     if (picking) armPickListeners();
     paused = false;
-    publishDebugState();
+    publishDebugState('editor-closed');
   }
 
   async function cropScreenshot(dataUrl, rect) {

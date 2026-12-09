@@ -207,6 +207,33 @@ function testDebugAttrsMustNotPoisonOwnUi() {
   );
 }
 
+/**
+ * Plain-page bug: closeEditor set panel.style.display='none' when panel.open was
+ * already false (saveEntry closed it first). Next showModal() left .open true but
+ * the dialog stayed invisible until refresh.
+ */
+function testCloseMustNotLeaveDisplayNone() {
+  const src = fs.readFileSync(path.join(errataDir, 'picker.js'), 'utf8');
+  // closeEditor must clear display, not assign 'none'.
+  assert.match(
+    src,
+    /panel\.style\.display\s*=\s*['"]['"]/,
+    'close/show path must clear inline display before/after dialog lifecycle'
+  );
+  const closeFn = src.match(/function closeEditor[\s\S]*?\n  async function cropScreenshot/);
+  assert.ok(closeFn, 'closeEditor function block found');
+  assert.equal(
+    /style\.display\s*=\s*['"]none['"]/.test(closeFn[0]),
+    false,
+    'closeEditor must not set display:none on #tc-editor (breaks next showModal)'
+  );
+  assert.match(
+    src,
+    /showModal can wedge|display:none keeps the dialog invisible|Never leave inline display:none/,
+    'showEditorDialog/closeEditor must document the display:none footgun'
+  );
+}
+
 assertFixtureFiles();
 const Coord = loadCoordination();
 testSimulateRepick(Coord);
@@ -215,6 +242,7 @@ testDedupeOnlyWhileOpen(Coord);
 testStalePauseSelfHeal(Coord);
 testLivePickerHasPostSaveRearm();
 testDebugAttrsMustNotPoisonOwnUi();
+testCloseMustNotLeaveDisplayNone();
 
 console.log('VERIFY_OK iframe-repick regression');
 console.log(
@@ -222,7 +250,10 @@ console.log(
     {
       fixture: 'tools/dialog-iframe-fixture.html + iframe-modal-child.html',
       scenario: 'pick → save → late claim → pick same text → editor opens',
-      liveBug: 'debug data-tc-editor on <html> must not poison isOwnUi',
+      liveBugs: [
+        'debug data-tc-editor on <html> must not poison isOwnUi',
+        'closeEditor must not leave display:none on #tc-editor',
+      ],
       run: 'node errata/tools/test-iframe-repick.mjs',
       e2e: 'python errata/tools/e2e_iframe_repick.py',
     },

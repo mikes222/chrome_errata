@@ -1,8 +1,10 @@
 """
-Selenium e2e regression: iframe dialog pick → save → pick same text again.
+Selenium e2e regression:
+  1) plain page pick → save → pick again (editor must be visible, not display:none)
+  2) iframe dialog pick → save → pick same text again
 
 Uses the content-script e2e bridge (window postMessage source=errata-e2e) and
-data-tc-* attributes published by picker.js.
+data-tc-dbg-* attributes published by picker.js.
 
 Prereqs (Windows):
   pip install "selenium>=4.34"
@@ -88,7 +90,43 @@ def e2e_start(driver):
 def top_panel_open(driver) -> bool:
     driver.switch_to.default_content()
     return driver.execute_script(
-        "const d=document.getElementById('tc-editor'); return !!(d && d.open);"
+        """
+        const d = document.getElementById('tc-editor');
+        if (!d || !d.open) return false;
+        // display:none with .open was the plain-page second-open bug
+        return d.style.display !== 'none';
+        """
+    )
+
+
+def panel_debug(driver):
+    driver.switch_to.default_content()
+    return driver.execute_script(
+        """
+        const d = document.getElementById('tc-editor');
+        return d ? { open: !!d.open, display: d.style.display } : null;
+        """
+    )
+
+
+def click_plain_em(driver):
+    driver.switch_to.default_content()
+    em = WebDriverWait(driver, 5).until(
+        lambda d: d.find_element(By.CSS_SELECTOR, "body > p em")
+    )
+    ActionChains(driver).move_to_element(em).pause(0.05).click().perform()
+    driver.execute_script(
+        """
+        const s = document.querySelector('body > p em');
+        const r = s.getBoundingClientRect();
+        const x = r.left + r.width / 2;
+        const y = r.top + r.height / 2;
+        for (const type of ['mousemove', 'mousedown', 'mouseup', 'click']) {
+          s.dispatchEvent(new MouseEvent(type, {
+            bubbles: true, cancelable: true, view: window, clientX: x, clientY: y
+          }));
+        }
+        """
     )
 
 
@@ -128,9 +166,15 @@ def read_tc(driver, frame="top"):
 
 
 def open_iframe_dialog(driver):
+    """Open via JS — pick mode swallows real clicks on the Open button."""
     driver.switch_to.default_content()
     driver.switch_to.frame(driver.find_element(By.CSS_SELECTOR, "#child"))
-    driver.find_element(By.CSS_SELECTOR, "#b").click()
+    driver.execute_script(
+        """
+        const d = document.getElementById('d');
+        if (d && !d.open) d.showModal();
+        """
+    )
     WebDriverWait(driver, 5).until(
         lambda d: d.execute_script(
             "return !!(document.getElementById('d') && document.getElementById('d').open)"
@@ -208,27 +252,67 @@ def main():
         driver.get(url)
         # Content scripts inject at document_idle but only create #tc-root on start.
         time.sleep(1.5)
-        open_iframe_dialog(driver)
         e2e_start(driver)
         WebDriverWait(driver, 10).until(
             lambda d: read_tc(d, "top").get("picking") == "1"
-            and read_tc(d, "child").get("picking") == "1"
         )
-        print("state after start", read_tc(driver, "top"), read_tc(driver, "child"))
+        print("state after start", read_tc(driver, "top"), panel_debug(driver))
 
-        # First pick
-        click_dialog_strong(driver)
+        # --- Plain page: pick → save → pick again ---
+        click_plain_em(driver)
         WebDriverWait(driver, 8).until(lambda d: top_panel_open(d))
-        print("OK first editor open", read_tc(driver, "top"), read_tc(driver, "child"))
+        print("OK plain first open", panel_debug(driver), read_tc(driver, "top"))
 
         save_top_editor(driver)
         time.sleep(0.5)
-        print("OK first save/close", read_tc(driver, "top"), read_tc(driver, "child"))
+        closed = panel_debug(driver)
+        print("OK plain save/close", closed, read_tc(driver, "top"))
+        if closed and closed.get("display") == "none":
+            raise AssertionError(
+                "after save, #tc-editor must not keep inline display:none: " + str(closed)
+            )
 
-        # Second pick of the same text — must open again without refresh
+        click_plain_em(driver)
+        WebDriverWait(driver, 6).until(lambda d: top_panel_open(d))
+        second = panel_debug(driver)
+        print("OK plain second open", second, read_tc(driver, "top"))
+        if not second or not second.get("open") or second.get("display") == "none":
+            raise AssertionError("plain second open not visible: " + str(second))
+
+        # Dismiss for iframe scenario (force-close; cancel click can race pick mode)
+        driver.execute_script(
+            """
+            const d = document.getElementById('tc-editor');
+            if (d && d.open) d.close();
+            window.postMessage({ source: 'errata-e2e', type: 'start' }, '*');
+            """
+        )
+        time.sleep(0.3)
+        # Ensure closed for the open-check helper (start may reopen picking only).
+        driver.execute_script(
+            """
+            const d = document.getElementById('tc-editor');
+            if (d) { try { if (d.open) d.close(); } catch (e) {} d.style.display = ''; }
+            """
+        )
+        # --- Iframe dialog: pick → save → pick same text ---
+        open_iframe_dialog(driver)
+        e2e_start(driver)
+        WebDriverWait(driver, 8).until(
+            lambda d: read_tc(d, "child").get("picking") == "1"
+        )
+
+        click_dialog_strong(driver)
+        WebDriverWait(driver, 8).until(lambda d: top_panel_open(d))
+        print("OK iframe first editor open", read_tc(driver, "top"), read_tc(driver, "child"))
+
+        save_top_editor(driver)
+        time.sleep(0.5)
+        print("OK iframe first save/close", read_tc(driver, "top"), read_tc(driver, "child"))
+
         click_dialog_strong(driver)
         WebDriverWait(driver, 6).until(lambda d: top_panel_open(d))
-        print("OK second editor open", read_tc(driver, "top"), read_tc(driver, "child"))
+        print("OK iframe second editor open", read_tc(driver, "top"), read_tc(driver, "child"))
         print("VERIFY_OK e2e iframe-repick")
         return 0
     except Exception:
@@ -236,13 +320,7 @@ def main():
         if driver:
             try:
                 print("FAIL state", read_tc(driver, "top"), read_tc(driver, "child"))
-                print(
-                    "FAIL panel",
-                    driver.execute_script(
-                        "const d=document.getElementById('tc-editor');"
-                        "return d ? {open:d.open, display:d.style.display} : null;"
-                    ),
-                )
+                print("FAIL panel", panel_debug(driver))
             except Exception:
                 pass
         return 1

@@ -87,8 +87,9 @@ node tools\test-iframe-repick.mjs
 macOS/Linux: `node errata/tools/test-iframe-repick.mjs`.
 
 Covers coordination (pick → save → late claim → same-text re-pick) plus live-path
-guards: post-save `tc-start-pick` re-arm, and debug attributes must not poison
-`isOwnUi` (the Chrome bug where every click looked like Errata chrome).
+guards: post-save `tc-start-pick` re-arm, debug attributes must not poison
+`isOwnUi`, and `closeEditor` must not leave `display:none` on `#tc-editor`
+(plain-page second open stayed invisible).
 
 ### 2) Optional Selenium e2e (live extension in Chrome)
 
@@ -108,9 +109,10 @@ cd errata
 python tools\e2e_iframe_repick.py
 ```
 
-Loads unpacked `errata/` against `tools/dialog-iframe-fixture.html`, opens the
-iframe dialog, picks → saves → picks the same text again, asserts top-frame
-`#tc-editor` reopens. Success: `VERIFY_OK e2e iframe-repick`.
+Loads unpacked `errata/` against `tools/dialog-iframe-fixture.html`, then:
+plain-page pick → save → pick again (asserts `#tc-editor.open` and not
+`display:none`), then the same for the iframe dialog. Success:
+`VERIFY_OK e2e iframe-repick`.
 
 ## Notes & limitations
 
