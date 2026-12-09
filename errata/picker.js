@@ -403,9 +403,9 @@
     }
   }
 
-  function postToSameOriginFrames(type) {
+  function postToSameOriginFrames(type, extra = {}) {
     if (!isTopFrame()) return;
-    const payload = { source: FRAME_MSG_SOURCE, type };
+    const payload = { source: FRAME_MSG_SOURCE, type, frameKey: FRAME_KEY, ...extra };
     for (const frame of document.querySelectorAll('iframe, frame')) {
       try {
         frame.contentWindow?.postMessage(payload, '*');
@@ -413,12 +413,42 @@
     }
   }
 
+  /** Clear claim/pause locks so picking can continue (same-origin sync + SW fan-out). */
+  function broadcastEditorClosed() {
+    if (isTopFrame()) postToSameOriginFrames('tc-editor-closed');
+    relay('tc-editor-closed');
+    relay('tc-release');
+  }
+
+  function handleEditorClosed() {
+    paused = false;
+    // Satellite frames never own the top editor; always clear local locks.
+    // Top frame: only clear if the dialog is not open (avoid racing an in-progress open).
+    if (!isTopFrame() || !(panel && panel.open)) {
+      editorOpen = false;
+      remotePick = null;
+      currentEl = null;
+    }
+    if (picking) showTopLayer();
+  }
+
   function startPicking({ showStartToast = true, fromParentRelay = false } = {}) {
     ensureUI();
-    showTopLayer();
+    // Always drop leftover pause/claim locks (delegated iframe saves can leave satellites paused).
     paused = false;
+    if (editorOpen && !(panel && panel.open)) {
+      editorOpen = false;
+      remotePick = null;
+      currentEl = null;
+    }
+    showTopLayer();
     if (picking) {
-      showTopLayer();
+      // Re-nudge child frames — early return used to skip this, leaving iframes paused.
+      if (!fromParentRelay && isTopFrame()) {
+        postToSameOriginFrames('tc-start-pick');
+        postToSameOriginFrames('tc-editor-closed');
+        relay('tc-editor-closed');
+      }
       return;
     }
     picking = true;
@@ -457,13 +487,16 @@
   function pauseForOtherFrame() {
     paused = true;
     clearHighlight();
+    if (editorOpen && isTopFrame() && panel && panel.open) {
+      // Don't tear down the top editor when a child claims briefly during handoff.
+      return;
+    }
     if (editorOpen) closeEditor({ relayRelease: false });
   }
 
   function resumeAfterOtherFrame() {
-    if (!picking) return;
     paused = false;
-    showTopLayer();
+    if (picking) showTopLayer();
   }
 
   // ---------- editor ----------
@@ -560,6 +593,8 @@
     lastRemoteOpenId = data.openId || null;
 
     ensureUI();
+    // Ensure top stays in pick mode after the delegated save/close cycle.
+    if (!picking) startPicking({ showStartToast: false, fromParentRelay: true });
     currentEl = null;
     remotePick = { entry: data.entry, rect: data.rect };
     editorOpen = true;
@@ -599,7 +634,7 @@
   }
 
   function closeEditor({ relayRelease = true } = {}) {
-    const wasOpen = editorOpen;
+    const wasOpen = editorOpen || !!(panel && panel.open);
     editorOpen = false;
     currentEl = null;
     remotePick = null;
@@ -615,7 +650,7 @@
         panel.style.display = 'none';
       }
     }
-    if (wasOpen && relayRelease) relay('tc-release');
+    if (wasOpen && relayRelease) broadcastEditorClosed();
   }
 
   async function cropScreenshot(dataUrl, rect) {
@@ -656,7 +691,8 @@
 
   async function saveEntry() {
     if (!currentEl && !remotePick) return;
-    const rect = remotePick ? remotePick.rect : viewportRectOf(currentEl);
+    // Snapshot before closing the dialog for the screenshot.
+    const rect = remotePick ? { ...remotePick.rect } : viewportRectOf(currentEl);
     const base = remotePick
       ? { ...remotePick.entry }
       : {
@@ -680,9 +716,10 @@
     saveBtn.disabled = true;
     try {
       // Hide our own UI so it doesn't appear in the screenshot.
+      // Keep claim until finally/closeEditor so frames stay paused during capture.
       hideTopLayer();
-      host.style.visibility = 'hidden';
-      if (panel.open) panel.close();
+      if (host) host.style.visibility = 'hidden';
+      if (panel && panel.open) panel.close();
       await new Promise((r) => setTimeout(r, 80));
       const cap = await chrome.runtime.sendMessage({ type: 'tc-capture' });
       let pageScreenshot = '';
@@ -695,17 +732,19 @@
         entry,
         pageScreenshot,
       });
-      host.style.visibility = '';
+      if (host) host.style.visibility = '';
       showTopLayer();
+      // closeEditor below releases claim; toast after so picking is already unlocked
       showToast(res && res.ok ? `Saved (${res.count} total)` : 'Save failed');
     } catch (err) {
-      host.style.visibility = '';
+      if (host) host.style.visibility = '';
       showTopLayer();
       showToast('Error: ' + err);
     } finally {
       saveBtn.disabled = false;
+      // Always clear editor + release/unpause all frames (delegated iframe picks).
+      closeEditor({ relayRelease: true });
     }
-    closeEditor();
   }
 
   window.__tcStartFromExtension = () => startPicking({ showStartToast: true });
@@ -717,6 +756,10 @@
       const data = msg.editor || msg;
       if (isTopFrame()) openEditorFromRemote(data);
       else if (msg.frameKey && msg.frameKey !== FRAME_KEY) pauseForOtherFrame();
+      return;
+    }
+    if (msg.type === 'tc-editor-closed') {
+      handleEditorClosed();
       return;
     }
     if (msg.type === 'tc-claim') {
@@ -743,6 +786,8 @@
       stopPicking({ relayStop: false, fromParentRelay: true });
     } else if (data.type === 'tc-open-editor') {
       openEditorFromRemote(data);
+    } else if (data.type === 'tc-editor-closed') {
+      handleEditorClosed();
     }
   });
 
@@ -764,7 +809,8 @@
       msg.type === 'tc-claim' ||
       msg.type === 'tc-release' ||
       msg.type === 'tc-stop-all' ||
-      msg.type === 'tc-open-editor'
+      msg.type === 'tc-open-editor' ||
+      msg.type === 'tc-editor-closed'
     ) {
       handleFrameMsg(msg);
       sendResponse({ ok: true });

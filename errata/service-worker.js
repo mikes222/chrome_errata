@@ -66,7 +66,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     msg.type === 'tc-claim' ||
     msg.type === 'tc-release' ||
     msg.type === 'tc-stop-all' ||
-    msg.type === 'tc-open-editor'
+    msg.type === 'tc-open-editor' ||
+    msg.type === 'tc-editor-closed'
   ) {
     work = broadcastToTab(sender, msg);
   } else {
