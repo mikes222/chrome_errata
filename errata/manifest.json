@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Errata",
-  "version": "0.1.12",
+  "version": "0.1.13",
   "description": "Collect website text corrections like an editor's errata list: click any text, propose a correction, capture a screenshot, and export the proposals as a report.",
   "permissions": ["storage", "unlimitedStorage", "downloads", "tabs", "scripting"],
   "host_permissions": ["<all_urls>"],

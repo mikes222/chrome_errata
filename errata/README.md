@@ -41,8 +41,20 @@ Click the extension icon → **Open report / export** (also reachable via
 - **Export .md (embedded images)** — a single self-contained
   `report-embedded.md` with screenshots inlined as base64. Use this when the
   file will be shared/viewed on its own (e.g. Android Studio, mail attachments).
-- **Export JSON** — raw data (screenshots embedded as data URLs).
+- **Export backup (.zip)** — full local dataset (`entries` + `pages`, including
+  screenshots / selectors / notes) as `errata-exports/errata-backup-<ts>.zip`.
+  Inside the zip: `errata-backup.json` (`format: "errata-backup"`, version 1).
+  Built with vendored [JSZip 3.10.2](vendor/NOTICE.md) (no npm/build step).
+- **Import backup (.zip / .gz)** — restores a previous backup into
+  `chrome.storage.local` (replaces current proposals). Accepts the `.zip` above,
+  or a `.gz` of the same JSON (browser `DecompressionStream`).
 - **Print / Save as PDF** — uses the browser print dialog with a print-friendly layout.
+
+### Backup round-trip test (no browser)
+
+```bat
+node errata\tools\test-backup-roundtrip.mjs
+```
 
 ## Files
 
@@ -54,6 +66,8 @@ Click the extension icon → **Open report / export** (also reachable via
 | `service-worker.js` | Screenshot capture + storage writes |
 | `popup.html` / `popup.js` | Toolbar popup: start picking, open report |
 | `report.html` / `report.js` / `report.css` | Review, edit and export all proposals |
+| `backup.js` | Backup zip/gz helpers shared with Node tests |
+| `vendor/jszip.min.js` | Vendored JSZip 3.10.2 for backup zip I/O |
 | `tools/dialog-iframe-fixture.html` | Manual QA page (`showModal` + iframe dialogs) |
 | `icons/` | Extension icons (regenerate via `python tools/make_icon.py`) |
 

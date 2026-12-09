@@ -276,18 +276,87 @@ async function exportMarkdown(embed) {
   download(new Blob([md], { type: 'text/markdown' }), `${dir}/${file}`);
 }
 
-function exportJson() {
-  if (!entries.length) return;
-  const ts = new Date().toISOString().slice(0, 10);
-  const blob = new Blob([JSON.stringify(entries, null, 2)], { type: 'application/json' });
-  download(blob, `errata-exports/corrections-${ts}.json`);
+// ---------- backup zip / gz (full chrome.storage.local dataset) ----------
+
+const Backup = globalThis.ErrataBackup;
+
+async function exportBackupZip() {
+  if (typeof JSZip === 'undefined' || !Backup) {
+    alert('Backup libraries failed to load (vendor/jszip.min.js + backup.js).');
+    return;
+  }
+  const blob = await Backup.zipBackup(JSZip, entries, pages);
+  const ts = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 16);
+  download(blob, `errata-exports/errata-backup-${ts}.zip`);
+}
+
+async function gunzipToText(buffer) {
+  if (typeof DecompressionStream === 'undefined') {
+    throw new Error('This browser cannot read .gz (no DecompressionStream)');
+  }
+  const stream = new Blob([buffer]).stream().pipeThrough(new DecompressionStream('gzip'));
+  const ab = await new Response(stream).arrayBuffer();
+  return new TextDecoder().decode(ab);
+}
+
+async function readBackupFromFile(file) {
+  if (!Backup) throw new Error('backup.js failed to load');
+  const buf = await file.arrayBuffer();
+  const name = (file.name || '').toLowerCase();
+  if (name.endsWith('.zip') || file.type === 'application/zip') {
+    return Backup.unzipBackup(JSZip, buf);
+  }
+  if (
+    name.endsWith('.gz') ||
+    file.type === 'application/gzip' ||
+    file.type === 'application/x-gzip'
+  ) {
+    const text = await gunzipToText(buf);
+    return Backup.parseBackupObject(JSON.parse(text));
+  }
+  const u8 = new Uint8Array(buf);
+  if (u8[0] === 0x50 && u8[1] === 0x4b) return Backup.unzipBackup(JSZip, buf);
+  if (u8[0] === 0x1f && u8[1] === 0x8b) {
+    const text = await gunzipToText(buf);
+    return Backup.parseBackupObject(JSON.parse(text));
+  }
+  throw new Error('Choose an Errata backup .zip or .gz file');
+}
+
+async function importBackupFromFile(file) {
+  const data = await readBackupFromFile(file);
+  const n = data.entries.length;
+  const msg =
+    `Import ${n} proposal${n === 1 ? '' : 's'} from this backup?\n\n` +
+    'This replaces all proposals currently stored in the extension.';
+  if (!confirm(msg)) return;
+  entries = data.entries;
+  pages = data.pages;
+  await chrome.storage.local.set({ entries, pages });
+  render();
+  alert(`Imported ${n} proposal${n === 1 ? '' : 's'}.`);
 }
 
 // ---------- toolbar ----------
 
 document.getElementById('export-md').addEventListener('click', () => exportMarkdown(false));
 document.getElementById('export-md-embed').addEventListener('click', () => exportMarkdown(true));
-document.getElementById('export-json').addEventListener('click', exportJson);
+document.getElementById('export-zip').addEventListener('click', () => {
+  exportBackupZip().catch((err) => alert('Export failed: ' + err.message));
+});
+document.getElementById('import-zip').addEventListener('click', () => {
+  document.getElementById('import-file').click();
+});
+document.getElementById('import-file').addEventListener('change', async (ev) => {
+  const file = ev.target.files && ev.target.files[0];
+  ev.target.value = '';
+  if (!file) return;
+  try {
+    await importBackupFromFile(file);
+  } catch (err) {
+    alert('Import failed: ' + (err && err.message ? err.message : err));
+  }
+});
 document.getElementById('print').addEventListener('click', () => window.print());
 document.getElementById('clear').addEventListener('click', async () => {
   if (confirm('Delete all stored proposals?')) {

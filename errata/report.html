@@ -11,13 +11,17 @@
     <div class="actions">
       <button id="export-md">Export Markdown + images</button>
       <button id="export-md-embed">Export .md (embedded images)</button>
-      <button id="export-json">Export JSON</button>
+      <button id="export-zip">Export backup (.zip)</button>
+      <button id="import-zip">Import backup (.zip / .gz)</button>
+      <input id="import-file" type="file" accept=".zip,.gz,application/zip,application/gzip" hidden>
       <button id="print">Print / Save as PDF</button>
       <button id="clear" class="danger">Clear all</button>
     </div>
   </header>
   <div id="empty">No proposals yet. Use the extension popup on a page to capture text.</div>
   <main id="list"></main>
+  <script src="vendor/jszip.min.js"></script>
+  <script src="backup.js"></script>
   <script src="report.js"></script>
 </body>
 </html>
