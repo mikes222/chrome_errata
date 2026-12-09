@@ -65,20 +65,25 @@
       host.setAttribute('popover', 'manual');
       topLayerMode = 'popover';
     }
+    // 0×0 host: a full-viewport popover sits in the top layer and steals
+    // hit-testing from non-top-layer page content (plain iframe body text),
+    // while <dialog showModal> content still receives events. Keep the host
+    // tiny; highlight/toast use position:fixed inside the shadow.
     host.style.cssText = [
       'all: initial',
       'position: fixed',
-      'inset: 0',
-      'width: 100%',
-      'height: 100%',
+      'top: 0',
+      'left: 0',
+      'width: 0',
+      'height: 0',
       'margin: 0',
       'border: none',
       'padding: 0',
       'overflow: visible',
       'background: transparent',
-      'pointer-events: none',
       `z-index: ${Z}`,
     ].join('; ');
+    host.style.setProperty('pointer-events', 'none', 'important');
     shadow = host.attachShadow({ mode: 'open' });
 
     const style = document.createElement('style');
@@ -239,17 +244,6 @@
     return parts.join(' > ');
   }
 
-  function targetFromPoint(x, y) {
-    if (document.caretRangeFromPoint) {
-      const range = document.caretRangeFromPoint(x, y);
-      if (range && range.startContainer.nodeType === Node.TEXT_NODE) {
-        const p = range.startContainer.parentElement;
-        if (p && !isOwnUi(p)) return p;
-      }
-    }
-    return document.elementFromPoint(x, y);
-  }
-
   /** Map an element rect into top-level viewport coords (same-origin iframe walk). */
   function viewportRectOf(el) {
     const r = el.getBoundingClientRect();
@@ -329,9 +323,13 @@
 
   function isOwnUi(el) {
     if (!el) return false;
-    if (el === host || (host && host.contains(el))) return true;
-    if (el === panel || (panel && panel.contains(el))) return true;
-    // Shadow hosts: composedPath not always available on the node itself
+    if (el === host || (host && (el === host || host.contains(el)))) return true;
+    if (el === panel || (panel && (el === panel || panel.contains(el)))) return true;
+    const root = el.getRootNode && el.getRootNode();
+    if (root && root instanceof ShadowRoot) {
+      if (root === shadow || root === panelShadow) return true;
+      if (root.host && (root.host === host || root.host === panel)) return true;
+    }
     return !!(el.closest && el.closest('#tc-root, #tc-editor, [data-tc-editor]'));
   }
 
@@ -341,11 +339,24 @@
     return t === 'IFRAME' || t === 'FRAME' || t === 'OBJECT' || t === 'EMBED';
   }
 
+  /** Skip our top-layer chrome when resolving the page target under the cursor. */
+  function pageElementFromPoint(x, y) {
+    const stack = document.elementsFromPoint
+      ? document.elementsFromPoint(x, y)
+      : [document.elementFromPoint(x, y)];
+    for (const el of stack) {
+      if (!el || isOwnUi(el)) continue;
+      if (isFrameElement(el)) return el; // caller decides whether to ignore frames
+      return el;
+    }
+    return null;
+  }
+
   function onMove(e) {
     if (editorOpen || paused) return;
-    const el = document.elementFromPoint(e.clientX, e.clientY);
-    if (!el || isOwnUi(el) || isFrameElement(el)) {
-      if (isFrameElement(el)) clearHighlight();
+    const el = pageElementFromPoint(e.clientX, e.clientY);
+    if (!el || isFrameElement(el)) {
+      clearHighlight();
       return;
     }
     moveHighlight(el);
@@ -354,7 +365,7 @@
   function suppress(e) {
     if (editorOpen) return; // let events reach the editor panel
     if (paused) return;
-    const el = document.elementFromPoint(e.clientX, e.clientY);
+    const el = pageElementFromPoint(e.clientX, e.clientY);
     if (isFrameElement(el) || isOwnUi(el)) return;
     e.preventDefault();
     e.stopImmediatePropagation();
@@ -362,10 +373,19 @@
 
   function onClick(e) {
     if (editorOpen || paused) return;
-    const hit = document.elementFromPoint(e.clientX, e.clientY);
-    if (isFrameElement(hit) || isOwnUi(hit)) return;
+    const hit = pageElementFromPoint(e.clientX, e.clientY);
+    if (!hit || isFrameElement(hit) || isOwnUi(hit)) return;
     suppress(e);
-    const el = targetFromPoint(e.clientX, e.clientY);
+    // Prefer caret text node when available, else the hit from the stack.
+    let el = null;
+    if (document.caretRangeFromPoint) {
+      const range = document.caretRangeFromPoint(e.clientX, e.clientY);
+      if (range && range.startContainer.nodeType === Node.TEXT_NODE) {
+        const p = range.startContainer.parentElement;
+        if (p && !isOwnUi(p) && !isFrameElement(p)) el = p;
+      }
+    }
+    if (!el) el = hit;
     if (!el || isOwnUi(el) || isFrameElement(el)) return;
     openEditor(el);
   }
