@@ -11,6 +11,8 @@
   let paused = false; // another frame owns the editor
   let editorOpen = false;
   let currentEl = null;
+  let remotePick = null; // { entry, rect } when editing a pick delegated from an iframe
+  let lastRemoteOpenId = null;
   let host, shadow, highlight, label, toast;
   let panel, panelHost, panelShadow; // <dialog> + inner div host for shadow (dialog can't attachShadow)
   let topLayerMode = 'none'; // 'popover' | 'none'
@@ -484,29 +486,18 @@
     requestAnimationFrame(run);
   }
 
-  function openEditor(el) {
-    currentEl = el;
-    editorOpen = true;
-    paused = false;
-    relay('tc-claim');
-    showTopLayer();
-    const orig = textOf(el);
-    panelShadow.querySelector('.orig').textContent =
-      orig || '(no text — describe the target in the note)';
-    const ta = panelShadow.querySelector('.new');
-    ta.value = orig;
-    panelShadow.querySelector('.note').value = '';
-
-    const r = el.getBoundingClientRect();
-    let top = r.bottom + 8;
-    if (top + 220 > window.innerHeight) {
-      top = Math.max(8, r.top - 220 - 8);
+  function positionPanel(rect) {
+    const viewH = window.innerHeight;
+    const viewW = window.innerWidth;
+    let top = rect.bottom != null ? rect.bottom + 8 : rect.top + rect.height + 8;
+    if (top + 240 > viewH) {
+      top = Math.max(8, rect.top - 240 - 8);
     }
     panel.style.top = top + 'px';
-    panel.style.left = Math.min(Math.max(8, r.left), window.innerWidth - 396) + 'px';
+    panel.style.left = Math.min(Math.max(8, rect.left), viewW - 396) + 'px';
+  }
 
-    // showModal steals focus from any page <dialog showModal> in this frame
-    // (popover-only UI cannot — focus stays trapped in the page dialog).
+  function showEditorDialog() {
     try {
       if (typeof panel.showModal === 'function') {
         if (panel.open) panel.close();
@@ -522,10 +513,96 @@
     focusProposalField();
   }
 
+  function fillEditorForm(orig) {
+    panelShadow.querySelector('.orig').textContent =
+      orig || '(no text — describe the target in the note)';
+    const ta = panelShadow.querySelector('.new');
+    ta.value = orig || '';
+    panelShadow.querySelector('.note').value = '';
+  }
+
+  /** Iframe picks: open the correction UI in the top frame so it isn't clipped. */
+  function delegateEditorToTop(el) {
+    const rect = viewportRectOf(el);
+    const payload = {
+      source: FRAME_MSG_SOURCE,
+      type: 'tc-open-editor',
+      frameKey: FRAME_KEY,
+      openId: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+      entry: {
+        url: location.href,
+        title: document.title,
+        lang: document.documentElement.lang || '',
+        selector: selectorOf(el),
+        tag: el.tagName.toLowerCase(),
+        oldText: textOf(el),
+      },
+      rect: {
+        left: rect.left,
+        top: rect.top,
+        width: rect.width,
+        height: rect.height,
+        bottom: rect.bottom,
+        right: rect.right,
+      },
+    };
+    clearHighlight();
+    paused = true;
+    try {
+      window.top.postMessage(payload, '*');
+    } catch (_) { /* cross-origin top */ }
+    relay('tc-open-editor', { editor: payload });
+  }
+
+  function openEditorFromRemote(data) {
+    if (!isTopFrame() || !data || !data.entry || !data.rect) return;
+    if (data.openId && data.openId === lastRemoteOpenId) return;
+    lastRemoteOpenId = data.openId || null;
+
+    ensureUI();
+    currentEl = null;
+    remotePick = { entry: data.entry, rect: data.rect };
+    editorOpen = true;
+    paused = false;
+    relay('tc-claim');
+    showTopLayer();
+    fillEditorForm(data.entry.oldText);
+    positionPanel(data.rect);
+    showEditorDialog();
+  }
+
+  function openEditor(el) {
+    // Nested documents clip showModal to the iframe viewport — hand off to top.
+    if (!isTopFrame()) {
+      delegateEditorToTop(el);
+      return;
+    }
+
+    currentEl = el;
+    remotePick = null;
+    editorOpen = true;
+    paused = false;
+    relay('tc-claim');
+    showTopLayer();
+    fillEditorForm(textOf(el));
+    const r = el.getBoundingClientRect();
+    positionPanel({
+      left: r.left,
+      top: r.top,
+      width: r.width,
+      height: r.height,
+      bottom: r.bottom,
+      right: r.right,
+    });
+    // showModal steals focus from any page <dialog showModal> in this frame.
+    showEditorDialog();
+  }
+
   function closeEditor({ relayRelease = true } = {}) {
     const wasOpen = editorOpen;
     editorOpen = false;
     currentEl = null;
+    remotePick = null;
     if (panel) {
       try {
         if (typeof panel.close === 'function' && panel.open) panel.close();
@@ -578,17 +655,21 @@
   }
 
   async function saveEntry() {
-    if (!currentEl) return;
-    const el = currentEl;
-    const rect = viewportRectOf(el);
+    if (!currentEl && !remotePick) return;
+    const rect = remotePick ? remotePick.rect : viewportRectOf(currentEl);
+    const base = remotePick
+      ? { ...remotePick.entry }
+      : {
+          url: location.href,
+          title: document.title,
+          lang: document.documentElement.lang || '',
+          selector: selectorOf(currentEl),
+          tag: currentEl.tagName.toLowerCase(),
+          oldText: textOf(currentEl),
+        };
     const entry = {
+      ...base,
       id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
-      url: location.href,
-      title: document.title,
-      lang: document.documentElement.lang || '',
-      selector: selectorOf(el),
-      tag: el.tagName.toLowerCase(),
-      oldText: textOf(el),
       newText: panelShadow.querySelector('.new').value,
       note: panelShadow.querySelector('.note').value.trim(),
       createdAt: new Date().toISOString(),
@@ -632,6 +713,12 @@
 
   function handleFrameMsg(msg) {
     if (!msg || !msg.type) return;
+    if (msg.type === 'tc-open-editor') {
+      const data = msg.editor || msg;
+      if (isTopFrame()) openEditorFromRemote(data);
+      else if (msg.frameKey && msg.frameKey !== FRAME_KEY) pauseForOtherFrame();
+      return;
+    }
     if (msg.type === 'tc-claim') {
       if (msg.frameKey && msg.frameKey !== FRAME_KEY) pauseForOtherFrame();
       return;
@@ -654,6 +741,8 @@
       startPicking({ showStartToast: false, fromParentRelay: true });
     } else if (data.type === 'tc-stop-pick') {
       stopPicking({ relayStop: false, fromParentRelay: true });
+    } else if (data.type === 'tc-open-editor') {
+      openEditorFromRemote(data);
     }
   });
 
@@ -671,7 +760,12 @@
       sendResponse({ ok: true });
       return;
     }
-    if (msg.type === 'tc-claim' || msg.type === 'tc-release' || msg.type === 'tc-stop-all') {
+    if (
+      msg.type === 'tc-claim' ||
+      msg.type === 'tc-release' ||
+      msg.type === 'tc-stop-all' ||
+      msg.type === 'tc-open-editor'
+    ) {
       handleFrameMsg(msg);
       sendResponse({ ok: true });
     }

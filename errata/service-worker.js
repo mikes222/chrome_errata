@@ -62,7 +62,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     work = captureTab(sender);
   } else if (msg.type === 'tc-save') {
     work = saveEntry(msg.entry, msg.pageScreenshot);
-  } else if (msg.type === 'tc-claim' || msg.type === 'tc-release' || msg.type === 'tc-stop-all') {
+  } else if (
+    msg.type === 'tc-claim' ||
+    msg.type === 'tc-release' ||
+    msg.type === 'tc-stop-all' ||
+    msg.type === 'tc-open-editor'
+  ) {
     work = broadcastToTab(sender, msg);
   } else {
     work = Promise.resolve({ ok: false, error: 'unknown message' });
