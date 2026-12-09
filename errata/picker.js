@@ -5,12 +5,14 @@
   const Z = 2147483647;
   const PAD = 160; // px of page context around the element in the cropped screenshot
   const FRAME_KEY = Math.random().toString(36).slice(2);
+  const FRAME_MSG_SOURCE = 'errata-picker';
 
   let picking = false;
   let paused = false; // another frame owns the editor
   let editorOpen = false;
   let currentEl = null;
-  let host, shadow, highlight, label, toast, panel;
+  let host, shadow, highlight, label, toast;
+  let panel, panelShadow; // correction UI: modal <dialog> (separate from pick popover)
   let topLayerMode = 'none'; // 'popover' | 'none'
 
   function isTopFrame() {
@@ -21,13 +23,44 @@
     }
   }
 
+  const PANEL_CSS = `
+    * { box-sizing: border-box; font-family: -apple-system, "Segoe UI", Arial, sans-serif; }
+    :host, .wrap {
+      width: 380px; max-width: 90vw;
+      background: #fff; color: #1f2937; border-radius: 10px;
+      box-shadow: 0 10px 40px rgba(0,0,0,.35); padding: 14px;
+      font-size: 13px; pointer-events: auto;
+    }
+    h3 { margin: 0 0 8px; font-size: 13px; color: #6b7280; font-weight: 600; }
+    .orig {
+      max-height: 110px; overflow: auto; background: #f3f4f6;
+      border: 1px solid #e5e7eb; border-radius: 6px; padding: 8px;
+      white-space: pre-wrap; word-break: break-word; margin-bottom: 8px;
+    }
+    textarea, input {
+      width: 100%; border: 1px solid #d1d5db; border-radius: 6px;
+      padding: 7px 8px; font-size: 13px; font-family: inherit;
+      margin-bottom: 8px; resize: vertical; color: #1f2937; background: #fff;
+    }
+    textarea { min-height: 70px; }
+    textarea:focus, input:focus { outline: 2px solid #e11d48; border-color: #e11d48; }
+    .row { display: flex; gap: 8px; justify-content: flex-end; }
+    button {
+      border: none; border-radius: 6px; padding: 7px 14px;
+      font-size: 13px; cursor: pointer; font-family: inherit;
+    }
+    .save { background: #e11d48; color: #fff; font-weight: 600; }
+    .cancel { background: #e5e7eb; color: #374151; }
+    .hint { color: #9ca3af; font-size: 11px; margin-top: 6px; }
+  `;
+
   // ---------- UI scaffold ----------
 
   function ensureUI() {
     if (host) return;
     host = document.createElement('div');
     host.id = 'tc-root';
-    // Manual popover → browser top layer (above <dialog showModal> / modal overlays).
+    // Manual popover → browser top layer for highlight/toast (above page overlays).
     if (typeof HTMLElement !== 'undefined' && HTMLElement.prototype.showPopover) {
       host.setAttribute('popover', 'manual');
       topLayerMode = 'popover';
@@ -62,33 +95,6 @@
         padding: 4px 6px; border-radius: 3px; display: none; max-width: 320px;
         white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
       }
-      .panel {
-        position: fixed; z-index: ${Z}; width: 380px; max-width: 90vw;
-        background: #fff; color: #1f2937; border-radius: 10px;
-        box-shadow: 0 10px 40px rgba(0,0,0,.35); padding: 14px;
-        font-size: 13px; display: none; pointer-events: auto;
-      }
-      .panel h3 { margin: 0 0 8px; font-size: 13px; color: #6b7280; font-weight: 600; }
-      .panel .orig {
-        max-height: 110px; overflow: auto; background: #f3f4f6;
-        border: 1px solid #e5e7eb; border-radius: 6px; padding: 8px;
-        white-space: pre-wrap; word-break: break-word; margin-bottom: 8px;
-      }
-      .panel textarea, .panel input {
-        width: 100%; border: 1px solid #d1d5db; border-radius: 6px;
-        padding: 7px 8px; font-size: 13px; font-family: inherit;
-        margin-bottom: 8px; resize: vertical; color: #1f2937; background: #fff;
-      }
-      .panel textarea { min-height: 70px; }
-      .panel textarea:focus, .panel input:focus { outline: 2px solid #e11d48; border-color: #e11d48; }
-      .row { display: flex; gap: 8px; justify-content: flex-end; }
-      button {
-        border: none; border-radius: 6px; padding: 7px 14px;
-        font-size: 13px; cursor: pointer; font-family: inherit;
-      }
-      .save { background: #e11d48; color: #fff; font-weight: 600; }
-      .cancel { background: #e5e7eb; color: #374151; }
-      .hint { color: #9ca3af; font-size: 11px; margin-top: 6px; }
       .toast {
         position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
         z-index: ${Z}; background: #111827; color: #fff; font-size: 13px;
@@ -103,31 +109,82 @@
     label.className = 'lbl';
     toast = document.createElement('div');
     toast.className = 'toast';
+    shadow.append(highlight, label, toast);
+    document.documentElement.appendChild(host);
 
-    panel = document.createElement('div');
-    panel.className = 'panel';
-    panel.innerHTML = `
+    // Correction form is a real modal <dialog> so it can steal focus from a page
+    // <dialog showModal> (popover content stays focus-trapped under that modal).
+    panel = document.createElement('dialog');
+    panel.id = 'tc-editor';
+    panel.setAttribute('data-tc-editor', '1');
+    panel.style.cssText = [
+      'position: fixed',
+      'z-index: ' + Z,
+      'margin: 0',
+      'border: none',
+      'padding: 0',
+      'background: transparent',
+      'max-width: none',
+      'max-height: none',
+      'overflow: visible',
+    ].join('; ');
+    panelShadow = panel.attachShadow({ mode: 'open' });
+    const pStyle = document.createElement('style');
+    pStyle.textContent = PANEL_CSS + `
+      dialog { border: none; }
+    `;
+    const wrap = document.createElement('div');
+    wrap.className = 'wrap';
+    wrap.innerHTML = `
       <h3>Original text</h3>
       <div class="orig"></div>
       <h3>Proposed correction</h3>
       <textarea class="new"></textarea>
       <input class="note" placeholder="Note (optional)">
       <div class="row">
-        <button class="cancel">Cancel</button>
-        <button class="save">Save proposal</button>
+        <button type="button" class="cancel">Cancel</button>
+        <button type="button" class="save">Save proposal</button>
       </div>
       <div class="hint">Esc — cancel &middot; Ctrl+Enter — save</div>
     `;
-    panel.addEventListener('click', (e) => e.stopPropagation());
-    panel.querySelector('.cancel').addEventListener('click', closeEditor);
-    panel.querySelector('.save').addEventListener('click', saveEntry);
-    panel.addEventListener('keydown', (e) => {
+    panelShadow.append(pStyle, wrap);
+
+    // Transparent backdrop so the page stays visible; dialog still owns focus.
+    const backdropStyle = document.createElement('style');
+    backdropStyle.textContent = `
+      #tc-editor::backdrop {
+        background: transparent;
+        pointer-events: none;
+      }
+    `;
+    document.documentElement.appendChild(backdropStyle);
+
+    wrap.addEventListener('click', (e) => e.stopPropagation());
+    wrap.querySelector('.cancel').addEventListener('click', (e) => {
+      e.preventDefault();
+      closeEditor();
+    });
+    wrap.querySelector('.save').addEventListener('click', (e) => {
+      e.preventDefault();
+      saveEntry();
+    });
+    wrap.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') { e.stopPropagation(); closeEditor(); }
-      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) saveEntry();
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        saveEntry();
+      }
+    });
+    panel.addEventListener('cancel', (e) => {
+      e.preventDefault();
+      closeEditor();
+    });
+    panel.addEventListener('click', (e) => {
+      // Clicks on the dialog chrome (not the wrap) should not dismiss.
+      e.stopPropagation();
     });
 
-    shadow.append(highlight, label, toast, panel);
-    document.documentElement.appendChild(host);
+    document.documentElement.appendChild(panel);
   }
 
   function showTopLayer() {
@@ -183,12 +240,11 @@
   }
 
   function targetFromPoint(x, y) {
-    // Prefer the exact text node under the cursor for a tight target element.
     if (document.caretRangeFromPoint) {
       const range = document.caretRangeFromPoint(x, y);
       if (range && range.startContainer.nodeType === Node.TEXT_NODE) {
         const p = range.startContainer.parentElement;
-        if (p && p !== host && !host.contains(p)) return p;
+        if (p && !isOwnUi(p)) return p;
       }
     }
     return document.elementFromPoint(x, y);
@@ -207,7 +263,7 @@
       } catch {
         fe = null;
       }
-      if (!fe) break; // cross-origin: best-effort local coords
+      if (!fe) break;
       const fr = fe.getBoundingClientRect();
       left += fr.left;
       top += fr.top;
@@ -272,10 +328,13 @@
   // ---------- pick mode ----------
 
   function isOwnUi(el) {
-    return el === host || (host && host.contains(el));
+    if (!el) return false;
+    if (el === host || (host && host.contains(el))) return true;
+    if (el === panel || (panel && panel.contains(el))) return true;
+    // Shadow hosts: composedPath not always available on the node itself
+    return !!(el.closest && el.closest('#tc-root, #tc-editor, [data-tc-editor]'));
   }
 
-  /** Let child-frame pickers own iframe contents; don't treat the <iframe> box as a target. */
   function isFrameElement(el) {
     if (!el || !el.tagName) return false;
     const t = el.tagName;
@@ -295,9 +354,8 @@
   function suppress(e) {
     if (editorOpen) return; // let events reach the editor panel
     if (paused) return;
-    // Don't eat events aimed at nested frames — the child document's picker handles them.
     const el = document.elementFromPoint(e.clientX, e.clientY);
-    if (isFrameElement(el)) return;
+    if (isFrameElement(el) || isOwnUi(el)) return;
     e.preventDefault();
     e.stopImmediatePropagation();
   }
@@ -305,7 +363,7 @@
   function onClick(e) {
     if (editorOpen || paused) return;
     const hit = document.elementFromPoint(e.clientX, e.clientY);
-    if (isFrameElement(hit)) return; // child frame picker owns this click
+    if (isFrameElement(hit) || isOwnUi(hit)) return;
     suppress(e);
     const el = targetFromPoint(e.clientX, e.clientY);
     if (!el || isOwnUi(el) || isFrameElement(el)) return;
@@ -318,9 +376,6 @@
     }
   }
 
-  const FRAME_MSG_SOURCE = 'errata-picker';
-
-  /** Same-origin iframes (incl. about:srcdoc) — works even if allFrames executeScript skipped them. */
   function postToSameOriginFrames(type) {
     if (!isTopFrame()) return;
     const payload = { source: FRAME_MSG_SOURCE, type };
@@ -336,7 +391,6 @@
     showTopLayer();
     paused = false;
     if (picking) {
-      // Already picking — still restack above any dialog that opened since.
       showTopLayer();
       return;
     }
@@ -347,7 +401,6 @@
     window.addEventListener('mouseup', suppress, true);
     window.addEventListener('dblclick', suppress, true);
     window.addEventListener('keydown', onKey, true);
-    // Only the top frame shows the start toast so iframes don't spam duplicates.
     if (showStartToast && isTopFrame()) {
       showToast('Click a text to propose a correction. Esc to stop.');
     }
@@ -388,6 +441,24 @@
 
   // ---------- editor ----------
 
+  function focusProposalField() {
+    const ta = panelShadow.querySelector('.new');
+    if (!ta) return;
+    const run = () => {
+      try {
+        ta.focus({ preventScroll: true });
+        ta.select();
+      } catch (_) {
+        try {
+          ta.focus();
+          ta.select();
+        } catch (__) { /* ignore */ }
+      }
+    };
+    run();
+    requestAnimationFrame(run);
+  }
+
   function openEditor(el) {
     currentEl = el;
     editorOpen = true;
@@ -395,28 +466,53 @@
     relay('tc-claim');
     showTopLayer();
     const orig = textOf(el);
-    shadow.querySelector('.orig').textContent = orig || '(no text — describe the target in the note)';
-    const ta = shadow.querySelector('.new');
+    panelShadow.querySelector('.orig').textContent =
+      orig || '(no text — describe the target in the note)';
+    const ta = panelShadow.querySelector('.new');
     ta.value = orig;
-    shadow.querySelector('.note').value = '';
+    panelShadow.querySelector('.note').value = '';
 
     const r = el.getBoundingClientRect();
-    panel.style.display = 'block';
     let top = r.bottom + 8;
     if (top + 220 > window.innerHeight) {
       top = Math.max(8, r.top - 220 - 8);
     }
     panel.style.top = top + 'px';
     panel.style.left = Math.min(Math.max(8, r.left), window.innerWidth - 396) + 'px';
-    ta.focus();
-    ta.select();
+
+    // showModal steals focus from any page <dialog showModal> in this frame
+    // (popover-only UI cannot — focus stays trapped in the page dialog).
+    try {
+      if (typeof panel.showModal === 'function') {
+        if (panel.open) panel.close();
+        panel.showModal();
+      } else {
+        panel.setAttribute('open', '');
+        panel.style.display = 'block';
+      }
+    } catch (_) {
+      panel.setAttribute('open', '');
+      panel.style.display = 'block';
+    }
+    focusProposalField();
   }
 
   function closeEditor({ relayRelease = true } = {}) {
     const wasOpen = editorOpen;
     editorOpen = false;
     currentEl = null;
-    if (panel) panel.style.display = 'none';
+    if (panel) {
+      try {
+        if (typeof panel.close === 'function' && panel.open) panel.close();
+        else {
+          panel.removeAttribute('open');
+          panel.style.display = 'none';
+        }
+      } catch (_) {
+        panel.removeAttribute('open');
+        panel.style.display = 'none';
+      }
+    }
     if (wasOpen && relayRelease) relay('tc-release');
   }
 
@@ -439,7 +535,6 @@
     const ctx = c.getContext('2d');
     ctx.drawImage(img, x, y, w, h, 0, 0, c.width, c.height);
 
-    // Subtle red marker around the element in question.
     const m = 5 * dpr;
     const mx = rect.left * dpr - x - m;
     const my = rect.top * dpr - y - m;
@@ -469,24 +564,25 @@
       selector: selectorOf(el),
       tag: el.tagName.toLowerCase(),
       oldText: textOf(el),
-      newText: shadow.querySelector('.new').value,
-      note: shadow.querySelector('.note').value.trim(),
+      newText: panelShadow.querySelector('.new').value,
+      note: panelShadow.querySelector('.note').value.trim(),
       createdAt: new Date().toISOString(),
       screenshot: '',
     };
 
-    const saveBtn = shadow.querySelector('.save');
+    const saveBtn = panelShadow.querySelector('.save');
     saveBtn.disabled = true;
     try {
       // Hide our own UI so it doesn't appear in the screenshot.
       hideTopLayer();
       host.style.visibility = 'hidden';
+      if (panel.open) panel.close();
       await new Promise((r) => setTimeout(r, 80));
       const cap = await chrome.runtime.sendMessage({ type: 'tc-capture' });
       let pageScreenshot = '';
       if (cap && cap.ok) {
         entry.screenshot = await cropScreenshot(cap.dataUrl, rect);
-        pageScreenshot = cap.dataUrl; // uncropped viewport shot → page context
+        pageScreenshot = cap.dataUrl;
       }
       const res = await chrome.runtime.sendMessage({
         type: 'tc-save',
@@ -506,7 +602,6 @@
     closeEditor();
   }
 
-  // Hooks used by popup / service worker all-frames injection.
   window.__tcStartFromExtension = () => startPicking({ showStartToast: true });
   window.__tcStopFromExtension = () => stopPicking({ relayStop: false });
 
@@ -521,14 +616,12 @@
       return;
     }
     if (msg.type === 'tc-stop-all') {
-      // Another frame hit Esc — stop locally without re-broadcasting.
       if (!msg.frameKey || msg.frameKey !== FRAME_KEY) {
         stopPicking({ relayStop: false, fromParentRelay: true });
       }
     }
   }
 
-  // Same-origin parent → child start/stop (covers about:srcdoc when allFrames inject is flaky).
   window.addEventListener('message', (e) => {
     const data = e.data;
     if (!data || data.source !== FRAME_MSG_SOURCE) return;
@@ -539,7 +632,6 @@
     }
   });
 
-  // SW fans claim/release/stop out via executeScript → CustomEvent (works across origins).
   window.addEventListener('tc-frame-msg', (e) => handleFrameMsg(e.detail));
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
