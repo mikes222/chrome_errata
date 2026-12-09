@@ -28,22 +28,31 @@ async function saveEntry(entry, pageScreenshot) {
   return { ok: true, count: entries.length };
 }
 
-/** Fan a coordination message out to every frame in the sender's tab. */
+/** Fan a coordination message out to every reachable frame in the sender's tab. */
 async function broadcastToTab(sender, msg) {
   if (!sender.tab || sender.tab.id == null) return { ok: false };
   const tabId = sender.tab.id;
-  try {
-    const results = await chrome.scripting.executeScript({
-      target: { tabId, allFrames: true, matchAboutBlank: true },
+  const deliver = async (target) =>
+    chrome.scripting.executeScript({
+      target,
       func: (payload) => {
         window.dispatchEvent(new CustomEvent('tc-frame-msg', { detail: payload }));
         return true;
       },
       args: [msg],
     });
+
+  // Prefer all frames; if any opaque iframe makes the call reject, still notify main frame.
+  try {
+    const results = await deliver({ tabId, allFrames: true, matchAboutBlank: true });
     return { ok: true, frames: (results || []).length };
   } catch (err) {
-    return { ok: false, error: String(err) };
+    try {
+      const results = await deliver({ tabId });
+      return { ok: true, frames: (results || []).length, partial: true };
+    } catch (err2) {
+      return { ok: false, error: String(err2 || err) };
+    }
   }
 }
 
