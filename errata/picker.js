@@ -4,11 +4,22 @@
 
   const Z = 2147483647;
   const PAD = 160; // px of page context around the element in the cropped screenshot
+  const FRAME_KEY = Math.random().toString(36).slice(2);
 
   let picking = false;
+  let paused = false; // another frame owns the editor
   let editorOpen = false;
   let currentEl = null;
-  let host, shadow, highlight, label, toast;
+  let host, shadow, highlight, label, toast, panel;
+  let topLayerMode = 'none'; // 'popover' | 'none'
+
+  function isTopFrame() {
+    try {
+      return window === window.top;
+    } catch {
+      return true;
+    }
+  }
 
   // ---------- UI scaffold ----------
 
@@ -16,7 +27,25 @@
     if (host) return;
     host = document.createElement('div');
     host.id = 'tc-root';
-    host.style.cssText = `all: initial; position: fixed; z-index: ${Z}; width: 0; height: 0;`;
+    // Manual popover → browser top layer (above <dialog showModal> / modal overlays).
+    if (typeof HTMLElement !== 'undefined' && HTMLElement.prototype.showPopover) {
+      host.setAttribute('popover', 'manual');
+      topLayerMode = 'popover';
+    }
+    host.style.cssText = [
+      'all: initial',
+      'position: fixed',
+      'inset: 0',
+      'width: 100%',
+      'height: 100%',
+      'margin: 0',
+      'border: none',
+      'padding: 0',
+      'overflow: visible',
+      'background: transparent',
+      'pointer-events: none',
+      `z-index: ${Z}`,
+    ].join('; ');
     shadow = host.attachShadow({ mode: 'open' });
 
     const style = document.createElement('style');
@@ -75,7 +104,7 @@
     toast = document.createElement('div');
     toast.className = 'toast';
 
-    const panel = document.createElement('div');
+    panel = document.createElement('div');
     panel.className = 'panel';
     panel.innerHTML = `
       <h3>Original text</h3>
@@ -99,6 +128,26 @@
 
     shadow.append(highlight, label, toast, panel);
     document.documentElement.appendChild(host);
+  }
+
+  function showTopLayer() {
+    ensureUI();
+    if (topLayerMode === 'popover' && host.showPopover) {
+      try {
+        if (!host.matches(':popover-open')) host.showPopover();
+      } catch (_) {
+        /* already open or unsupported in this document */
+      }
+    }
+  }
+
+  function hideTopLayer() {
+    if (!host) return;
+    if (topLayerMode === 'popover' && host.hidePopover) {
+      try {
+        if (host.matches(':popover-open')) host.hidePopover();
+      } catch (_) { /* ignore */ }
+    }
   }
 
   // ---------- helpers ----------
@@ -140,7 +189,50 @@
     return document.elementFromPoint(x, y);
   }
 
+  /** Map an element rect into top-level viewport coords (same-origin iframe walk). */
+  function viewportRectOf(el) {
+    const r = el.getBoundingClientRect();
+    let left = r.left;
+    let top = r.top;
+    let win = window;
+    while (win !== win.top) {
+      let fe;
+      try {
+        fe = win.frameElement;
+      } catch {
+        fe = null;
+      }
+      if (!fe) break; // cross-origin: best-effort local coords
+      const fr = fe.getBoundingClientRect();
+      left += fr.left;
+      top += fr.top;
+      try {
+        win = win.parent;
+      } catch {
+        break;
+      }
+    }
+    return {
+      left,
+      top,
+      width: r.width,
+      height: r.height,
+      right: left + r.width,
+      bottom: top + r.height,
+    };
+  }
+
+  function topInnerSize() {
+    try {
+      return { w: window.top.innerWidth, h: window.top.innerHeight };
+    } catch {
+      return { w: window.innerWidth, h: window.innerHeight };
+    }
+  }
+
   function showToast(msg) {
+    ensureUI();
+    showTopLayer();
     toast.textContent = msg;
     toast.style.display = 'block';
     clearTimeout(showToast._t);
@@ -161,35 +253,70 @@
     label.style.top = ly + 'px';
   }
 
+  function clearHighlight() {
+    if (highlight) highlight.style.display = 'none';
+    if (label) label.style.display = 'none';
+  }
+
+  function relay(type, extra = {}) {
+    try {
+      chrome.runtime.sendMessage({ type, frameKey: FRAME_KEY, ...extra });
+    } catch (_) { /* extension context gone */ }
+  }
+
   // ---------- pick mode ----------
 
+  function isOwnUi(el) {
+    return el === host || (host && host.contains(el));
+  }
+
+  /** Let child-frame pickers own iframe contents; don't treat the <iframe> box as a target. */
+  function isFrameElement(el) {
+    if (!el || !el.tagName) return false;
+    const t = el.tagName;
+    return t === 'IFRAME' || t === 'FRAME' || t === 'OBJECT' || t === 'EMBED';
+  }
+
   function onMove(e) {
-    if (editorOpen) return;
+    if (editorOpen || paused) return;
     const el = document.elementFromPoint(e.clientX, e.clientY);
-    if (!el || el === host || host.contains(el)) return;
+    if (!el || isOwnUi(el) || isFrameElement(el)) {
+      if (isFrameElement(el)) clearHighlight();
+      return;
+    }
     moveHighlight(el);
   }
 
   function suppress(e) {
     if (editorOpen) return; // let events reach the editor panel
+    if (paused) return;
+    // Don't eat events aimed at nested frames — the child document's picker handles them.
+    const el = document.elementFromPoint(e.clientX, e.clientY);
+    if (isFrameElement(el)) return;
     e.preventDefault();
     e.stopImmediatePropagation();
   }
 
   function onClick(e) {
-    if (editorOpen) return;
+    if (editorOpen || paused) return;
+    const hit = document.elementFromPoint(e.clientX, e.clientY);
+    if (isFrameElement(hit)) return; // child frame picker owns this click
     suppress(e);
     const el = targetFromPoint(e.clientX, e.clientY);
-    if (!el || el === host || host.contains(el)) return;
+    if (!el || isOwnUi(el) || isFrameElement(el)) return;
     openEditor(el);
   }
 
   function onKey(e) {
-    if (e.key === 'Escape' && picking && !editorOpen) stopPicking();
+    if (e.key === 'Escape' && picking && !editorOpen) {
+      stopPicking({ relayStop: true });
+    }
   }
 
-  function startPicking() {
+  function startPicking({ showStartToast = true } = {}) {
     ensureUI();
+    showTopLayer();
+    paused = false;
     if (picking) return;
     picking = true;
     window.addEventListener('mousemove', onMove, true);
@@ -198,20 +325,37 @@
     window.addEventListener('mouseup', suppress, true);
     window.addEventListener('dblclick', suppress, true);
     window.addEventListener('keydown', onKey, true);
-    showToast('Click a text to propose a correction. Esc to stop.');
+    // Only the top frame shows the start toast so iframes don't spam duplicates.
+    if (showStartToast && isTopFrame()) {
+      showToast('Click a text to propose a correction. Esc to stop.');
+    }
   }
 
-  function stopPicking() {
+  function stopPicking({ relayStop = false } = {}) {
     picking = false;
+    paused = false;
     window.removeEventListener('mousemove', onMove, true);
     window.removeEventListener('click', onClick, true);
     window.removeEventListener('mousedown', suppress, true);
     window.removeEventListener('mouseup', suppress, true);
     window.removeEventListener('dblclick', suppress, true);
     window.removeEventListener('keydown', onKey, true);
-    if (highlight) highlight.style.display = 'none';
-    if (label) label.style.display = 'none';
-    closeEditor();
+    clearHighlight();
+    closeEditor({ relayRelease: false });
+    hideTopLayer();
+    if (relayStop) relay('tc-stop-all');
+  }
+
+  function pauseForOtherFrame() {
+    paused = true;
+    clearHighlight();
+    if (editorOpen) closeEditor({ relayRelease: false });
+  }
+
+  function resumeAfterOtherFrame() {
+    if (!picking) return;
+    paused = false;
+    showTopLayer();
   }
 
   // ---------- editor ----------
@@ -219,7 +363,9 @@
   function openEditor(el) {
     currentEl = el;
     editorOpen = true;
-    const panel = shadow.querySelector('.panel');
+    paused = false;
+    relay('tc-claim');
+    showTopLayer();
     const orig = textOf(el);
     shadow.querySelector('.orig').textContent = orig || '(no text — describe the target in the note)';
     const ta = shadow.querySelector('.new');
@@ -229,8 +375,8 @@
     const r = el.getBoundingClientRect();
     panel.style.display = 'block';
     let top = r.bottom + 8;
-    if (top + panel.offsetHeight > window.innerHeight) {
-      top = Math.max(8, r.top - panel.offsetHeight - 8);
+    if (top + 220 > window.innerHeight) {
+      top = Math.max(8, r.top - 220 - 8);
     }
     panel.style.top = top + 'px';
     panel.style.left = Math.min(Math.max(8, r.left), window.innerWidth - 396) + 'px';
@@ -238,10 +384,12 @@
     ta.select();
   }
 
-  function closeEditor() {
+  function closeEditor({ relayRelease = true } = {}) {
+    const wasOpen = editorOpen;
     editorOpen = false;
     currentEl = null;
-    if (shadow) shadow.querySelector('.panel').style.display = 'none';
+    if (panel) panel.style.display = 'none';
+    if (wasOpen && relayRelease) relay('tc-release');
   }
 
   async function cropScreenshot(dataUrl, rect) {
@@ -251,7 +399,8 @@
       i.onerror = rej;
       i.src = dataUrl;
     });
-    const dpr = img.width / window.innerWidth;
+    const { w: viewW } = topInnerSize();
+    const dpr = img.width / viewW;
     const x = Math.max(0, (rect.left - PAD) * dpr);
     const y = Math.max(0, (rect.top - PAD) * dpr);
     const w = Math.min(img.width - x, (rect.width + PAD * 2) * dpr);
@@ -283,7 +432,7 @@
   async function saveEntry() {
     if (!currentEl) return;
     const el = currentEl;
-    const rect = el.getBoundingClientRect();
+    const rect = viewportRectOf(el);
     const entry = {
       id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
       url: location.href,
@@ -302,7 +451,8 @@
     saveBtn.disabled = true;
     try {
       // Hide our own UI so it doesn't appear in the screenshot.
-      host.style.display = 'none';
+      hideTopLayer();
+      host.style.visibility = 'hidden';
       await new Promise((r) => setTimeout(r, 80));
       const cap = await chrome.runtime.sendMessage({ type: 'tc-capture' });
       let pageScreenshot = '';
@@ -315,18 +465,59 @@
         entry,
         pageScreenshot,
       });
+      host.style.visibility = '';
+      showTopLayer();
       showToast(res && res.ok ? `Saved (${res.count} total)` : 'Save failed');
     } catch (err) {
+      host.style.visibility = '';
+      showTopLayer();
       showToast('Error: ' + err);
     } finally {
-      host.style.display = '';
       saveBtn.disabled = false;
     }
     closeEditor();
   }
 
-  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-    if (msg.type === 'tc-start') { startPicking(); sendResponse({ ok: true }); }
-    if (msg.type === 'tc-stop') { stopPicking(); sendResponse({ ok: true }); }
+  // Hooks used by popup / service worker all-frames injection.
+  window.__tcStartFromExtension = () => startPicking({ showStartToast: true });
+  window.__tcStopFromExtension = () => stopPicking({ relayStop: false });
+
+  function handleFrameMsg(msg) {
+    if (!msg || !msg.type) return;
+    if (msg.type === 'tc-claim') {
+      if (msg.frameKey && msg.frameKey !== FRAME_KEY) pauseForOtherFrame();
+      return;
+    }
+    if (msg.type === 'tc-release') {
+      if (msg.frameKey && msg.frameKey !== FRAME_KEY) resumeAfterOtherFrame();
+      return;
+    }
+    if (msg.type === 'tc-stop-all') {
+      // Another frame hit Esc — stop locally without re-broadcasting.
+      if (!msg.frameKey || msg.frameKey !== FRAME_KEY) {
+        stopPicking({ relayStop: false });
+      }
+    }
+  }
+
+  // SW fans claim/release/stop out via executeScript → CustomEvent (works across origins).
+  window.addEventListener('tc-frame-msg', (e) => handleFrameMsg(e.detail));
+
+  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (!msg || !msg.type) return;
+    if (msg.type === 'tc-start') {
+      startPicking({ showStartToast: true });
+      sendResponse({ ok: true });
+      return;
+    }
+    if (msg.type === 'tc-stop') {
+      stopPicking({ relayStop: false });
+      sendResponse({ ok: true });
+      return;
+    }
+    if (msg.type === 'tc-claim' || msg.type === 'tc-release' || msg.type === 'tc-stop-all') {
+      handleFrameMsg(msg);
+      sendResponse({ ok: true });
+    }
   });
 })();

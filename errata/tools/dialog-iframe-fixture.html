@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Errata dialog / iframe fixture</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 24px; line-height: 1.45; }
+    h1 { font-size: 1.25rem; }
+    button { margin: 8px 8px 8px 0; padding: 8px 12px; }
+    dialog { border: 1px solid #ccc; border-radius: 8px; padding: 16px; max-width: 420px; }
+    dialog::backdrop { background: rgba(0,0,0,.45); }
+    iframe { width: 100%; height: 220px; border: 1px solid #999; border-radius: 6px; }
+    .hint { color: #555; font-size: 0.9rem; }
+  </style>
+</head>
+<body>
+  <h1>Errata picker fixture</h1>
+  <p class="hint">
+    Load the unpacked Errata extension, open this file (or serve it), then
+    <strong>Pick text on this page</strong>. Try both targets below.
+  </p>
+
+  <p>Page body text you can pick: <em>the quick brown fox</em>.</p>
+
+  <button id="open-dialog" type="button">Open &lt;dialog showModal&gt;</button>
+  <dialog id="modal">
+    <p>Modal dialog text: <strong>correct this dialog copy</strong>.</p>
+    <p>Errata’s panel should appear <em>above</em> this dialog (top layer).</p>
+    <form method="dialog"><button value="close">Close</button></form>
+  </dialog>
+
+  <h2>Same-origin iframe</h2>
+  <iframe id="child" title="same-origin modal iframe" srcdoc="
+    <!DOCTYPE html>
+    <html><body style='font-family:system-ui;margin:12px'>
+      <p>Iframe body: <em>iframe plain text</em>.</p>
+      <button id='b'>Open iframe dialog</button>
+      <dialog id='d'>
+        <p>Iframe modal: <strong>fix iframe dialog text</strong>.</p>
+        <form method='dialog'><button>Close</button></form>
+      </dialog>
+      <script>
+        document.getElementById('b').onclick = () => document.getElementById('d').showModal();
+      </script>
+    </body></html>
+  "></iframe>
+
+  <script>
+    document.getElementById('open-dialog').onclick = () => {
+      document.getElementById('modal').showModal();
+    };
+  </script>
+</body>
+</html>

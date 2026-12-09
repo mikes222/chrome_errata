@@ -57,8 +57,20 @@ Click the extension icon → **Open report / export** (also reachable via
 
 ## Notes & limitations
 
+- Works on in-page `<dialog showModal>` / modal overlays: the picker UI uses the
+  browser **top layer** (Popover API) so the highlight and correction panel sit
+  above modal dialogs while you still click page text and capture screenshots.
+- Works inside **iframes** (same-origin and cross-origin): the content script
+  runs in all frames (`all_frames` + `match_about_blank`). Starting a pick
+  broadcasts to every frame; only one frame owns the editor at a time (no
+  duplicate toasts / fighting highlights). Same-origin iframe screenshots map
+  coordinates into the top viewport; cross-origin crops are best-effort.
+- **Cannot** pick text from native `alert` / `confirm` / `prompt` dialogs —
+  those are not page DOM and are blocked to extensions.
 - Cannot run on `chrome://` pages, the Chrome Web Store, or the built-in
   PDF viewer (Chrome restriction).
+- Closed shadow DOM internals are not readable; open shadow usually works via
+  normal hit-testing.
 - The screenshot captures the visible viewport cropped around the element —
   scroll so the target text is visible before saving.
 - Data lives in `chrome.storage.local` (unlimited quota granted). Clearing
