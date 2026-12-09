@@ -12,7 +12,7 @@
   let editorOpen = false;
   let currentEl = null;
   let host, shadow, highlight, label, toast;
-  let panel, panelShadow; // correction UI: modal <dialog> (separate from pick popover)
+  let panel, panelHost, panelShadow; // <dialog> + inner div host for shadow (dialog can't attachShadow)
   let topLayerMode = 'none'; // 'popover' | 'none'
 
   function isTopFrame() {
@@ -118,7 +118,7 @@
     document.documentElement.appendChild(host);
 
     // Correction form is a real modal <dialog> so it can steal focus from a page
-    // <dialog showModal> (popover content stays focus-trapped under that modal).
+    // <dialog showModal>. <dialog> cannot host a shadow root — put a <div> inside.
     panel = document.createElement('dialog');
     panel.id = 'tc-editor';
     panel.setAttribute('data-tc-editor', '1');
@@ -133,11 +133,13 @@
       'max-height: none',
       'overflow: visible',
     ].join('; ');
-    panelShadow = panel.attachShadow({ mode: 'open' });
+
+    panelHost = document.createElement('div');
+    panelHost.setAttribute('data-tc-editor-host', '1');
+    panelHost.style.cssText = 'display: block;';
+    panelShadow = panelHost.attachShadow({ mode: 'open' });
     const pStyle = document.createElement('style');
-    pStyle.textContent = PANEL_CSS + `
-      dialog { border: none; }
-    `;
+    pStyle.textContent = PANEL_CSS;
     const wrap = document.createElement('div');
     wrap.className = 'wrap';
     wrap.innerHTML = `
@@ -153,6 +155,7 @@
       <div class="hint">Esc — cancel &middot; Ctrl+Enter — save</div>
     `;
     panelShadow.append(pStyle, wrap);
+    panel.appendChild(panelHost);
 
     // Transparent backdrop so the page stays visible; dialog still owns focus.
     const backdropStyle = document.createElement('style');
@@ -185,7 +188,6 @@
       closeEditor();
     });
     panel.addEventListener('click', (e) => {
-      // Clicks on the dialog chrome (not the wrap) should not dismiss.
       e.stopPropagation();
     });
 
@@ -325,12 +327,15 @@
     if (!el) return false;
     if (el === host || (host && (el === host || host.contains(el)))) return true;
     if (el === panel || (panel && (el === panel || panel.contains(el)))) return true;
+    if (el === panelHost || (panelHost && (el === panelHost || panelHost.contains(el)))) return true;
     const root = el.getRootNode && el.getRootNode();
     if (root && root instanceof ShadowRoot) {
       if (root === shadow || root === panelShadow) return true;
-      if (root.host && (root.host === host || root.host === panel)) return true;
+      if (root.host && (root.host === host || root.host === panel || root.host === panelHost)) {
+        return true;
+      }
     }
-    return !!(el.closest && el.closest('#tc-root, #tc-editor, [data-tc-editor]'));
+    return !!(el.closest && el.closest('#tc-root, #tc-editor, [data-tc-editor], [data-tc-editor-host]'));
   }
 
   function isFrameElement(el) {
