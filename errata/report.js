@@ -1,7 +1,45 @@
 const listEl = document.getElementById('list');
 const emptyEl = document.getElementById('empty');
+const lightboxEl = document.getElementById('lightbox');
+const lightboxImg = lightboxEl && lightboxEl.querySelector('img');
 let entries = [];
 let pages = {};
+
+// Screenshots in storage are full PNG data URLs (not separate thumbs).
+ // Entry shots are cropped around the element (+ ~160px pad) at capture DPR;
+ // page shots are the full visible viewport from captureVisibleTab.
+ // The report CSS only scales them down for layout — click opens stored pixels.
+
+function openLightbox(src) {
+  if (!lightboxEl || !lightboxImg || !src) return;
+  lightboxImg.src = src;
+  lightboxEl.hidden = false;
+  document.body.style.overflow = 'hidden';
+}
+
+function closeLightbox() {
+  if (!lightboxEl || !lightboxImg) return;
+  lightboxEl.hidden = true;
+  lightboxImg.removeAttribute('src');
+  document.body.style.overflow = '';
+}
+
+function makeZoomable(img, src) {
+  img.classList.add('zoomable');
+  img.title = 'Click to view full stored size';
+  img.addEventListener('click', () => openLightbox(src));
+}
+
+if (lightboxEl) {
+  lightboxEl.addEventListener('click', (e) => {
+    if (e.target === lightboxEl || e.target.classList.contains('lightbox-close')) {
+      closeLightbox();
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && lightboxEl && !lightboxEl.hidden) closeLightbox();
+  });
+}
 
 // ---------- storage ----------
 
@@ -49,6 +87,7 @@ function render() {
       img.className = 'page-shot';
       img.src = ps;
       img.alt = 'Page screenshot';
+      makeZoomable(img, ps);
       head.appendChild(img);
     }
     g.appendChild(head);
@@ -66,6 +105,8 @@ function card(e, num) {
   if (e.screenshot) {
     const img = document.createElement('img');
     img.src = e.screenshot;
+    img.alt = 'Entry screenshot';
+    makeZoomable(img, e.screenshot);
     imgSide.appendChild(img);
   }
 

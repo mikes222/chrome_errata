@@ -34,6 +34,10 @@ Click the extension icon → **Open report / export** (also reachable via
 `chrome-extension://<id>/report.html`).
 
 - Edit proposals/notes inline, or delete entries.
+- Click a screenshot (entry crop or page viewport) to open it at the **stored**
+  resolution in a lightbox — CSS only scales them down in the list. Entry
+  images are cropped around the target at capture (+ ~160px pad); page images
+  are the full visible tab capture. There is no larger original beyond that.
 - **Export Markdown + images** — downloads `Downloads/errata-exports/<timestamp>/`
   containing `report.md` and `images/NNN.png`, ready to commit to git or send by mail.
   The .md references the images relatively — keep the `images/` folder next to
