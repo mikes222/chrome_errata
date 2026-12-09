@@ -13,9 +13,17 @@
   let currentEl = null;
   let remotePick = null; // { entry, rect } when editing a pick delegated from an iframe
   let lastRemoteOpenId = null;
+  let activeOpenId = null; // openId for the editor currently shown on top
+  let closedEpoch = 0; // ignore claim/pause messages from earlier editor sessions
+  let coordEpoch = 0;
   let host, shadow, highlight, label, toast;
   let panel, panelHost, panelShadow; // <dialog> + inner div host for shadow (dialog can't attachShadow)
   let topLayerMode = 'none'; // 'popover' | 'none'
+
+  function nextEpoch() {
+    coordEpoch += 1;
+    return coordEpoch;
+  }
 
   function isTopFrame() {
     try {
@@ -379,7 +387,11 @@
   }
 
   function onClick(e) {
-    if (editorOpen || paused) return;
+    if (editorOpen) return;
+    // Nested frames pause while the top editor is open. After save, a late
+    // tc-claim can leave paused=true so the next click is swallowed — self-heal.
+    if (paused && !isTopFrame()) paused = false;
+    if (paused) return;
     const hit = pageElementFromPoint(e.clientX, e.clientY);
     if (!hit || isFrameElement(hit) || isOwnUi(hit)) return;
     suppress(e);
@@ -414,13 +426,23 @@
   }
 
   /** Clear claim/pause locks so picking can continue (same-origin sync + SW fan-out). */
-  function broadcastEditorClosed() {
-    if (isTopFrame()) postToSameOriginFrames('tc-editor-closed');
-    relay('tc-editor-closed');
-    relay('tc-release');
+  function broadcastEditorClosed(openId, epoch) {
+    const payload = { openId: openId || activeOpenId || null, epoch: epoch || coordEpoch };
+    if (payload.epoch) closedEpoch = Math.max(closedEpoch, payload.epoch);
+    lastRemoteOpenId = null;
+    activeOpenId = null;
+    if (isTopFrame()) postToSameOriginFrames('tc-editor-closed', payload);
+    relay('tc-editor-closed', payload);
+    relay('tc-release', payload);
   }
 
-  function handleEditorClosed() {
+  function handleEditorClosed(msg) {
+    const epoch = msg && msg.epoch;
+    if (epoch != null) closedEpoch = Math.max(closedEpoch, epoch);
+    // Ignore stale close for an older session if a newer editor is already open.
+    if (msg && msg.openId && activeOpenId && msg.openId !== activeOpenId && panel && panel.open) {
+      return;
+    }
     paused = false;
     // Satellite frames never own the top editor; always clear local locks.
     // Top frame: only clear if the dialog is not open (avoid racing an in-progress open).
@@ -428,6 +450,10 @@
       editorOpen = false;
       remotePick = null;
       currentEl = null;
+      if (!activeOpenId || (msg && msg.openId && msg.openId === activeOpenId)) {
+        activeOpenId = null;
+        lastRemoteOpenId = null;
+      }
     }
     if (picking) showTopLayer();
   }
@@ -484,7 +510,15 @@
     }
   }
 
-  function pauseForOtherFrame() {
+  function pauseForOtherFrame(msg) {
+    // Ignore late claims from an editor session that already closed (common after save).
+    if (msg) {
+      if (msg.epoch != null && msg.epoch <= closedEpoch) return;
+      if (msg.openId && activeOpenId && msg.openId !== activeOpenId && closedEpoch > 0) {
+        // Claim for a different open that isn't current — only pause if newer epoch.
+        if (msg.epoch == null || msg.epoch <= closedEpoch) return;
+      }
+    }
     paused = true;
     clearHighlight();
     if (editorOpen && isTopFrame() && panel && panel.open) {
@@ -494,7 +528,8 @@
     if (editorOpen) closeEditor({ relayRelease: false });
   }
 
-  function resumeAfterOtherFrame() {
+  function resumeAfterOtherFrame(msg) {
+    if (msg && msg.epoch != null && msg.epoch < closedEpoch) return;
     paused = false;
     if (picking) showTopLayer();
   }
@@ -557,11 +592,15 @@
   /** Iframe picks: open the correction UI in the top frame so it isn't clipped. */
   function delegateEditorToTop(el) {
     const rect = viewportRectOf(el);
+    const openId =
+      Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 9);
+    const epoch = nextEpoch();
     const payload = {
       source: FRAME_MSG_SOURCE,
       type: 'tc-open-editor',
       frameKey: FRAME_KEY,
-      openId: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+      openId,
+      epoch,
       entry: {
         url: location.href,
         title: document.title,
@@ -589,17 +628,21 @@
 
   function openEditorFromRemote(data) {
     if (!isTopFrame() || !data || !data.entry || !data.rect) return;
-    if (data.openId && data.openId === lastRemoteOpenId) return;
+    // Dedupe only in-flight duplicates of the same openId (postMessage + SW).
+    if (data.openId && data.openId === lastRemoteOpenId && panel && panel.open) return;
     lastRemoteOpenId = data.openId || null;
+    activeOpenId = data.openId || null;
+    const epoch = data.epoch || nextEpoch();
+    coordEpoch = Math.max(coordEpoch, epoch);
 
     ensureUI();
     // Ensure top stays in pick mode after the delegated save/close cycle.
     if (!picking) startPicking({ showStartToast: false, fromParentRelay: true });
     currentEl = null;
-    remotePick = { entry: data.entry, rect: data.rect };
+    remotePick = { entry: data.entry, rect: data.rect, openId: data.openId, epoch };
     editorOpen = true;
     paused = false;
-    relay('tc-claim');
+    relay('tc-claim', { openId: data.openId, epoch });
     showTopLayer();
     fillEditorForm(data.entry.oldText);
     positionPanel(data.rect);
@@ -613,11 +656,16 @@
       return;
     }
 
+    const epoch = nextEpoch();
+    const openId =
+      Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 9);
     currentEl = el;
     remotePick = null;
+    activeOpenId = openId;
+    lastRemoteOpenId = openId;
     editorOpen = true;
     paused = false;
-    relay('tc-claim');
+    relay('tc-claim', { openId, epoch });
     showTopLayer();
     fillEditorForm(textOf(el));
     const r = el.getBoundingClientRect();
@@ -635,6 +683,9 @@
 
   function closeEditor({ relayRelease = true } = {}) {
     const wasOpen = editorOpen || !!(panel && panel.open);
+    const closingId = activeOpenId || (remotePick && remotePick.openId) || null;
+    const closingEpoch =
+      (remotePick && remotePick.epoch) || coordEpoch;
     editorOpen = false;
     currentEl = null;
     remotePick = null;
@@ -650,7 +701,11 @@
         panel.style.display = 'none';
       }
     }
-    if (wasOpen && relayRelease) broadcastEditorClosed();
+    if (wasOpen && relayRelease) broadcastEditorClosed(closingId, closingEpoch);
+    else {
+      activeOpenId = null;
+      lastRemoteOpenId = null;
+    }
   }
 
   async function cropScreenshot(dataUrl, rect) {
@@ -755,19 +810,19 @@
     if (msg.type === 'tc-open-editor') {
       const data = msg.editor || msg;
       if (isTopFrame()) openEditorFromRemote(data);
-      else if (msg.frameKey && msg.frameKey !== FRAME_KEY) pauseForOtherFrame();
+      else if (msg.frameKey && msg.frameKey !== FRAME_KEY) pauseForOtherFrame(msg);
       return;
     }
     if (msg.type === 'tc-editor-closed') {
-      handleEditorClosed();
+      handleEditorClosed(msg);
       return;
     }
     if (msg.type === 'tc-claim') {
-      if (msg.frameKey && msg.frameKey !== FRAME_KEY) pauseForOtherFrame();
+      if (msg.frameKey && msg.frameKey !== FRAME_KEY) pauseForOtherFrame(msg);
       return;
     }
     if (msg.type === 'tc-release') {
-      if (msg.frameKey && msg.frameKey !== FRAME_KEY) resumeAfterOtherFrame();
+      if (msg.frameKey && msg.frameKey !== FRAME_KEY) resumeAfterOtherFrame(msg);
       return;
     }
     if (msg.type === 'tc-stop-all') {
@@ -787,7 +842,7 @@
     } else if (data.type === 'tc-open-editor') {
       openEditorFromRemote(data);
     } else if (data.type === 'tc-editor-closed') {
-      handleEditorClosed();
+      handleEditorClosed(data);
     }
   });
 
