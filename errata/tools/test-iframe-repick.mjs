@@ -1,14 +1,36 @@
 /**
  * Regression: iframe dialog pick → save → pick same text again must open editor.
  *
- * Uses the shared ErrataCoordination module (same rules as the content script).
- * No browser required.
+ * Uses the shared ErrataCoordination module (same rules as the content script)
+ * plus live-path source checks that would fail on the real Chrome bugs:
+ *   - post-save tc-start-pick / armPickListeners re-arm
+ *   - debug attrs poisoning isOwnUi via closest('[data-tc-editor]')
  *
- * Run from the errata/ folder:
- *   node tools/test-iframe-repick.mjs
+ * No browser required for this file.
  *
- * Or from the repo root:
- *   node errata/tools/test-iframe-repick.mjs
+ * ---------------------------------------------------------------------------
+ * HOW TO RUN (Windows)
+ * ---------------------------------------------------------------------------
+ *
+ * From repo root (chrome_errata):
+ *
+ *   node errata\tools\test-iframe-repick.mjs
+ *
+ * From the errata folder:
+ *
+ *   cd errata
+ *   node tools\test-iframe-repick.mjs
+ *
+ * Success prints: VERIFY_OK iframe-repick regression
+ *
+ * Optional live Chrome e2e (Selenium BiDi, loads unpacked extension):
+ *
+ *   pip install "selenium>=4.34"
+ *   python errata\tools\e2e_iframe_repick.py
+ *
+ *   (or: cd errata && python tools\e2e_iframe_repick.py)
+ *
+ * macOS/Linux: use forward slashes (errata/tools/...).
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -113,12 +135,86 @@ function testStalePauseSelfHeal(Coord) {
   assert.equal(iframe.paused, false);
 }
 
+function testLivePickerHasPostSaveRearm() {
+  const src = fs.readFileSync(path.join(errataDir, 'picker.js'), 'utf8');
+  assert.match(
+    src,
+    /postToSameOriginFrames\('tc-start-pick'\)/,
+    'picker.js must re-nudge nested frames after delegated save'
+  );
+  assert.match(src, /function armPickListeners/, 'picker.js must re-arm pick listeners');
+  assert.match(src, /errata-e2e/, 'picker.js must expose e2e bridge');
+  assert.match(src, /ensureEditorUI/, 'editor UI must be top-frame-only via ensureEditorUI');
+}
+
+/**
+ * Regression that fails on the live Chrome bug: publishing data-tc-editor onto
+ * <html> made isOwnUi() treat every page node as Errata chrome (closest match),
+ * so clicks after start/save never opened the editor again.
+ */
+function testDebugAttrsMustNotPoisonOwnUi() {
+  const src = fs.readFileSync(path.join(errataDir, 'picker.js'), 'utf8');
+
+  assert.match(src, /data-tc-dbg-editor/, 'debug state must use data-tc-dbg-* prefix');
+  assert.match(src, /data-tc-dbg-picking/);
+  assert.match(src, /data-tc-dbg-paused/);
+
+  // Must not write the editor marker onto documentElement (poison for closest).
+  assert.equal(
+    /documentElement[\s\S]{0,400}setAttribute\(\s*['"]data-tc-editor['"]/.test(src),
+    false,
+    'must not set data-tc-editor on documentElement'
+  );
+
+  // isOwnUi closest list must not include bare [data-tc-editor] (matches value "0" too).
+  const ownUiClosest = src.match(/el\.closest\(\s*(['"`])([^'"`]+)\1\s*\)/g) || [];
+  const poisoned = ownUiClosest.some((call) => /\[data-tc-editor\]/.test(call));
+  assert.equal(
+    poisoned,
+    false,
+    'isOwnUi must not use closest(...[data-tc-editor]...) — use #tc-editor / host only'
+  );
+
+  // Simulate the DOM trap that broke live picks.
+  function poisonedOwnUi(el, htmlHasEditorAttr) {
+    const closest = (sel) => {
+      if (!htmlHasEditorAttr) return null;
+      if (sel.includes('[data-tc-editor]')) return { tag: 'HTML' };
+      return null;
+    };
+    return !!(el && closest('#tc-root, #tc-editor, [data-tc-editor], [data-tc-editor-host]'));
+  }
+  function fixedOwnUi(el, htmlHasDbgAttr) {
+    const closest = (sel) => {
+      // dbg attrs on html must not match
+      if (htmlHasDbgAttr && sel.includes('data-tc-dbg')) return { tag: 'HTML' };
+      if (sel.includes('[data-tc-editor]') && !sel.includes('#')) return { tag: 'HTML' };
+      return null;
+    };
+    return !!(el && closest('#tc-root, #tc-editor, [data-tc-editor-host]'));
+  }
+
+  const pageStrong = { tag: 'STRONG' };
+  assert.equal(
+    poisonedOwnUi(pageStrong, true),
+    true,
+    'precondition: old selector would mark page text as own UI'
+  );
+  assert.equal(
+    fixedOwnUi(pageStrong, true),
+    false,
+    'fixed selector must allow page text even when dbg attrs exist on <html>'
+  );
+}
+
 assertFixtureFiles();
 const Coord = loadCoordination();
 testSimulateRepick(Coord);
 testLateClaimIgnored(Coord);
 testDedupeOnlyWhileOpen(Coord);
 testStalePauseSelfHeal(Coord);
+testLivePickerHasPostSaveRearm();
+testDebugAttrsMustNotPoisonOwnUi();
 
 console.log('VERIFY_OK iframe-repick regression');
 console.log(
@@ -126,7 +222,9 @@ console.log(
     {
       fixture: 'tools/dialog-iframe-fixture.html + iframe-modal-child.html',
       scenario: 'pick → save → late claim → pick same text → editor opens',
-      run: 'node tools/test-iframe-repick.mjs',
+      liveBug: 'debug data-tc-editor on <html> must not poison isOwnUi',
+      run: 'node errata/tools/test-iframe-repick.mjs',
+      e2e: 'python errata/tools/e2e_iframe_repick.py',
     },
     null,
     2

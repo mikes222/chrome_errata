@@ -59,17 +59,58 @@ Click the extension icon → **Open report / export** (also reachable via
 
 ## Tests
 
-Node-only regression for the iframe re-pick bug (pick → save → pick same text
-again). No browser or npm install required:
+### Quick start (Windows)
 
-```bash
-cd errata
-node tools/test-iframe-repick.mjs
+From the **repo root** (`chrome_errata` — the folder that contains `errata/`):
+
+```bat
+node errata\tools\test-iframe-repick.mjs
 ```
 
-This exercises `picker-coordination.js` (late `tc-claim` must not leave the
-iframe paused; the second open must succeed) and checks that the dialog/iframe
-fixtures + manifest script order are present.
+You should see `VERIFY_OK iframe-repick regression`. No npm install.
+
+### 1) Node regression (no browser) — run this first
+
+**Repo root:**
+
+```bat
+node errata\tools\test-iframe-repick.mjs
+```
+
+**Or from `errata/`:**
+
+```bat
+cd errata
+node tools\test-iframe-repick.mjs
+```
+
+macOS/Linux: `node errata/tools/test-iframe-repick.mjs`.
+
+Covers coordination (pick → save → late claim → same-text re-pick) plus live-path
+guards: post-save `tc-start-pick` re-arm, and debug attributes must not poison
+`isOwnUi` (the Chrome bug where every click looked like Errata chrome).
+
+### 2) Optional Selenium e2e (live extension in Chrome)
+
+Requires `pip install "selenium>=4.34"` (BiDi webextension install; Chrome 137+
+ignores `--load-extension`).
+
+**Repo root:**
+
+```bat
+python errata\tools\e2e_iframe_repick.py
+```
+
+**Or from `errata/`:**
+
+```bat
+cd errata
+python tools\e2e_iframe_repick.py
+```
+
+Loads unpacked `errata/` against `tools/dialog-iframe-fixture.html`, opens the
+iframe dialog, picks → saves → picks the same text again, asserts top-frame
+`#tc-editor` reopens. Success: `VERIFY_OK e2e iframe-repick`.
 
 ## Notes & limitations
 

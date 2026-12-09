@@ -100,7 +100,26 @@
 
   // ---------- UI scaffold ----------
 
-  function ensureUI() {
+  let debugClicks = 0;
+  let debugLast = '';
+
+  function publishDebugState(last) {
+    try {
+      if (last) debugLast = last;
+      const el = document.documentElement;
+      // Use data-tc-dbg-* only — never data-tc-editor on <html>, or isOwnUi()
+      // matches every node via closest('[data-tc-editor]') and picks die.
+      el.setAttribute('data-tc-dbg-picking', picking ? '1' : '0');
+      el.setAttribute('data-tc-dbg-paused', paused ? '1' : '0');
+      el.setAttribute('data-tc-dbg-editor', editorOpen ? '1' : '0');
+      el.setAttribute('data-tc-dbg-panel', panel && panel.open ? '1' : '0');
+      el.setAttribute('data-tc-dbg-top', isTopFrame() ? '1' : '0');
+      el.setAttribute('data-tc-dbg-clicks', String(debugClicks));
+      el.setAttribute('data-tc-dbg-last', debugLast || '');
+    } catch (_) { /* ignore */ }
+  }
+
+  function ensureHighlightUI() {
     if (host) return;
     host = document.createElement('div');
     host.id = 'tc-root';
@@ -109,10 +128,7 @@
       host.setAttribute('popover', 'manual');
       topLayerMode = 'popover';
     }
-    // 0×0 host: a full-viewport popover sits in the top layer and steals
-    // hit-testing from non-top-layer page content (plain iframe body text),
-    // while <dialog showModal> content still receives events. Keep the host
-    // tiny; highlight/toast use position:fixed inside the shadow.
+    // 0×0 host: avoid full-viewport top-layer hit-testing issues.
     host.style.cssText = [
       'all: initial',
       'position: fixed',
@@ -160,7 +176,12 @@
     toast.className = 'toast';
     shadow.append(highlight, label, toast);
     document.documentElement.appendChild(host);
+  }
 
+  function ensureEditorUI() {
+    // Correction UI only in the top frame — nested frames delegate opens here.
+    if (!isTopFrame()) return;
+    if (panel) return;
     // Correction form is a real modal <dialog> so it can steal focus from a page
     // <dialog showModal>. <dialog> cannot host a shadow root — put a <div> inside.
     panel = document.createElement('dialog');
@@ -236,6 +257,27 @@
     });
 
     document.documentElement.appendChild(panel);
+  }
+
+  function ensureUI() {
+    ensureHighlightUI();
+    ensureEditorUI();
+    publishDebugState();
+  }
+
+  function armPickListeners() {
+    window.removeEventListener('mousemove', onMove, true);
+    window.removeEventListener('click', onClick, true);
+    window.removeEventListener('mousedown', suppress, true);
+    window.removeEventListener('mouseup', suppress, true);
+    window.removeEventListener('dblclick', suppress, true);
+    window.removeEventListener('keydown', onKey, true);
+    window.addEventListener('mousemove', onMove, true);
+    window.addEventListener('click', onClick, true);
+    window.addEventListener('mousedown', suppress, true);
+    window.addEventListener('mouseup', suppress, true);
+    window.addEventListener('dblclick', suppress, true);
+    window.addEventListener('keydown', onKey, true);
   }
 
   function showTopLayer() {
@@ -379,7 +421,11 @@
         return true;
       }
     }
-    return !!(el.closest && el.closest('#tc-root, #tc-editor, [data-tc-editor], [data-tc-editor-host]'));
+    // Only match the real editor chrome — not debug attrs on <html>.
+    return !!(
+      el.closest &&
+      el.closest('#tc-root, #tc-editor, [data-tc-editor-host]')
+    );
   }
 
   function isFrameElement(el) {
@@ -421,9 +467,14 @@
   }
 
   function onClick(e) {
+    debugClicks += 1;
+    publishDebugState('click');
     syncFrameMeta();
     if (Coord && frameState) {
-      if (!Coord.canHandlePickClick(frameState)) return;
+      if (!Coord.canHandlePickClick(frameState)) {
+        publishDebugState('click-blocked');
+        return;
+      }
       loadFrameMeta();
     } else {
       if (editorOpen) return;
@@ -432,7 +483,33 @@
       if (paused) return;
     }
     const hit = pageElementFromPoint(e.clientX, e.clientY);
-    if (!hit || isFrameElement(hit) || isOwnUi(hit)) return;
+    if (!hit || isFrameElement(hit) || isOwnUi(hit)) {
+      let stackInfo = '';
+      try {
+        const stack = document.elementsFromPoint
+          ? document.elementsFromPoint(e.clientX, e.clientY)
+          : [];
+        stackInfo = stack
+          .slice(0, 6)
+          .map((n) => {
+            const id = n.id ? '#' + n.id : '';
+            const own = isOwnUi(n) ? '!own' : '';
+            return (n.tagName || '?') + id + own;
+          })
+          .join(',');
+      } catch (_) { /* ignore */ }
+      publishDebugState(
+        'click-miss@' +
+          Math.round(e.clientX) +
+          ',' +
+          Math.round(e.clientY) +
+          ':' +
+          (hit ? hit.tagName : 'null') +
+          ':' +
+          stackInfo
+      );
+      return;
+    }
     suppress(e);
     // Prefer caret text node when available, else the hit from the stack.
     let el = null;
@@ -444,7 +521,11 @@
       }
     }
     if (!el) el = hit;
-    if (!el || isOwnUi(el) || isFrameElement(el)) return;
+    if (!el || isOwnUi(el) || isFrameElement(el)) {
+      publishDebugState('click-bad-el');
+      return;
+    }
+    publishDebugState('click-open');
     openEditor(el);
   }
 
@@ -502,7 +583,11 @@
         }
       }
     }
-    if (picking) showTopLayer();
+    if (picking) {
+      armPickListeners();
+      showTopLayer();
+    }
+    publishDebugState();
   }
 
   function startPicking({ showStartToast = true, fromParentRelay = false } = {}) {
@@ -516,6 +601,8 @@
     }
     showTopLayer();
     if (picking) {
+      armPickListeners();
+      publishDebugState();
       // Re-nudge child frames — early return used to skip this, leaving iframes paused.
       if (!fromParentRelay && isTopFrame()) {
         postToSameOriginFrames('tc-start-pick');
@@ -525,12 +612,8 @@
       return;
     }
     picking = true;
-    window.addEventListener('mousemove', onMove, true);
-    window.addEventListener('click', onClick, true);
-    window.addEventListener('mousedown', suppress, true);
-    window.addEventListener('mouseup', suppress, true);
-    window.addEventListener('dblclick', suppress, true);
-    window.addEventListener('keydown', onKey, true);
+    armPickListeners();
+    publishDebugState();
     if (showStartToast && isTopFrame()) {
       showToast('Click a text to propose a correction. Esc to stop.');
     }
@@ -616,19 +699,40 @@
   }
 
   function showEditorDialog() {
-    try {
+    ensureEditorUI();
+    if (!panel) return;
+    const tryShow = () => {
       if (typeof panel.showModal === 'function') {
         if (panel.open) panel.close();
         panel.showModal();
-      } else {
-        panel.setAttribute('open', '');
-        panel.style.display = 'block';
+        return true;
       }
-    } catch (_) {
       panel.setAttribute('open', '');
       panel.style.display = 'block';
+      return true;
+    };
+    try {
+      tryShow();
+    } catch (_) {
+      // showModal can wedge after a prior close in some Chrome builds — recreate once.
+      try {
+        if (panel && panel.parentNode) panel.parentNode.removeChild(panel);
+      } catch (__) { /* ignore */ }
+      panel = null;
+      panelHost = null;
+      panelShadow = null;
+      ensureEditorUI();
+      try {
+        tryShow();
+      } catch (___) {
+        if (panel) {
+          panel.setAttribute('open', '');
+          panel.style.display = 'block';
+        }
+      }
     }
     focusProposalField();
+    publishDebugState();
   }
 
   function fillEditorForm(orig) {
@@ -670,6 +774,7 @@
     };
     clearHighlight();
     paused = true;
+    publishDebugState('delegate');
     try {
       window.top.postMessage(payload, '*');
     } catch (_) { /* cross-origin top */ }
@@ -677,9 +782,16 @@
   }
 
   function openEditorFromRemote(data) {
-    if (!isTopFrame() || !data || !data.entry || !data.rect) return;
+    if (!isTopFrame() || !data || !data.entry || !data.rect) {
+      publishDebugState('remote-open-skip');
+      return;
+    }
     // Dedupe only in-flight duplicates of the same openId (postMessage + SW).
-    if (data.openId && data.openId === lastRemoteOpenId && panel && panel.open) return;
+    if (data.openId && data.openId === lastRemoteOpenId && panel && panel.open) {
+      publishDebugState('remote-open-dedupe');
+      return;
+    }
+    publishDebugState('remote-open');
     lastRemoteOpenId = data.openId || null;
     activeOpenId = data.openId || null;
     const epoch = data.epoch || nextEpoch();
@@ -756,6 +868,10 @@
       activeOpenId = null;
       lastRemoteOpenId = null;
     }
+    // Re-arm after delegated save/close so nested frames can pick again without refresh.
+    if (picking) armPickListeners();
+    paused = false;
+    publishDebugState();
   }
 
   async function cropScreenshot(dataUrl, rect) {
@@ -849,6 +965,12 @@
       saveBtn.disabled = false;
       // Always clear editor + release/unpause all frames (delegated iframe picks).
       closeEditor({ relayRelease: true });
+      // Nested frames must be able to pick again without a full page reload.
+      if (isTopFrame() && picking) {
+        postToSameOriginFrames('tc-start-pick');
+        armPickListeners();
+        publishDebugState();
+      }
     }
   }
 
@@ -884,7 +1006,15 @@
 
   window.addEventListener('message', (e) => {
     const data = e.data;
-    if (!data || data.source !== FRAME_MSG_SOURCE) return;
+    if (!data) return;
+    // E2E bridge: page/fixture can start picking and read data-tc-* attributes.
+    if (data.source === 'errata-e2e') {
+      if (data.type === 'start') startPicking({ showStartToast: false });
+      else if (data.type === 'stop') stopPicking({ relayStop: false });
+      else if (data.type === 'publish') publishDebugState();
+      return;
+    }
+    if (data.source !== FRAME_MSG_SOURCE) return;
     if (data.type === 'tc-start-pick') {
       startPicking({ showStartToast: false, fromParentRelay: true });
     } else if (data.type === 'tc-stop-pick') {
