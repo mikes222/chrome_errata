@@ -45,9 +45,11 @@ Click the extension icon → **Open report / export** (also reachable via
   screenshots / selectors / notes) as `errata-exports/errata-backup-<ts>.zip`.
   Inside the zip: `errata-backup.json` (`format: "errata-backup"`, version 1).
   Built with vendored [JSZip 3.10.2](vendor/NOTICE.md) (no npm/build step).
-- **Import backup (.zip / .gz)** — restores a previous backup into
-  `chrome.storage.local` (replaces current proposals). Accepts the `.zip` above,
-  or a `.gz` of the same JSON (browser `DecompressionStream`).
+- **Import backup (.zip / .gz)** — **adds** proposals from a backup into
+  `chrome.storage.local` (does not wipe existing data). Skips entries whose `id`
+  already exists (keeps the local copy). Page screenshots: keeps existing URLs,
+  fills missing ones from the import. Accepts the `.zip` above, or a `.gz` of
+  the same JSON (browser `DecompressionStream`).
 - **Print / Save as PDF** — uses the browser print dialog with a print-friendly layout.
 
 ### Backup round-trip test (no browser)

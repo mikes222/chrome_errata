@@ -325,16 +325,25 @@ async function readBackupFromFile(file) {
 
 async function importBackupFromFile(file) {
   const data = await readBackupFromFile(file);
-  const n = data.entries.length;
-  const msg =
-    `Import ${n} proposal${n === 1 ? '' : 's'} from this backup?\n\n` +
-    'This replaces all proposals currently stored in the extension.';
-  if (!confirm(msg)) return;
-  entries = data.entries;
-  pages = data.pages;
+  const merged = Backup.mergeBackup({ entries, pages }, data);
+  entries = merged.entries;
+  pages = merged.pages;
   await chrome.storage.local.set({ entries, pages });
   render();
-  alert(`Imported ${n} proposal${n === 1 ? '' : 's'}.`);
+  const parts = [
+    `Added ${merged.added} proposal${merged.added === 1 ? '' : 's'}`,
+  ];
+  if (merged.skipped) {
+    parts.push(
+      `skipped ${merged.skipped} duplicate id${merged.skipped === 1 ? '' : 's'}`
+    );
+  }
+  if (merged.pagesAdded) {
+    parts.push(
+      `added ${merged.pagesAdded} page screenshot${merged.pagesAdded === 1 ? '' : 's'}`
+    );
+  }
+  alert(parts.join('; ') + '.');
 }
 
 // ---------- toolbar ----------

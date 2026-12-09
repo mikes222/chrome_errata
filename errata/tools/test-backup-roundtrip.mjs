@@ -94,6 +94,67 @@ function testGzPayloadShape({ Backup }) {
   assert.equal(restored.entries[0].id, 'abc1');
 }
 
+function testMergeAddsWithoutWipe({ Backup }) {
+  const existing = {
+    entries: [
+      {
+        id: 'keep-me',
+        oldText: 'local',
+        newText: 'local-new',
+        url: 'https://a.example/',
+      },
+      {
+        id: 'conflict',
+        oldText: 'existing-wins',
+        newText: 'keep',
+        url: 'https://a.example/',
+      },
+    ],
+    pages: {
+      'https://a.example/': { screenshot: 'data:image/png;base64,LOCAL', title: 'A' },
+    },
+  };
+  const incoming = {
+    entries: [
+      {
+        id: 'conflict',
+        oldText: 'imported-loses',
+        newText: 'nope',
+        url: 'https://a.example/',
+      },
+      {
+        id: 'new-one',
+        oldText: 'fresh',
+        newText: 'fresh-new',
+        url: 'https://b.example/',
+      },
+    ],
+    pages: {
+      'https://a.example/': { screenshot: 'data:image/png;base64,IMPORT', title: 'ImportA' },
+      'https://b.example/': { screenshot: 'data:image/png;base64,B', title: 'B' },
+    },
+  };
+
+  const merged = Backup.mergeBackup(existing, incoming);
+  assert.equal(merged.added, 1);
+  assert.equal(merged.skipped, 1);
+  assert.equal(merged.entries.length, 3);
+  assert.equal(
+    merged.entries.find((e) => e.id === 'conflict').oldText,
+    'existing-wins',
+    'existing entry wins on id conflict'
+  );
+  assert.ok(merged.entries.some((e) => e.id === 'keep-me'));
+  assert.ok(merged.entries.some((e) => e.id === 'new-one'));
+  assert.equal(
+    merged.pages['https://a.example/'].screenshot,
+    'data:image/png;base64,LOCAL',
+    'existing page screenshot kept'
+  );
+  assert.equal(merged.pages['https://b.example/'].title, 'B');
+  assert.equal(merged.pagesAdded, 1);
+}
+
 function testUiWiring() {
   const html = fs.readFileSync(path.join(errataDir, 'report.html'), 'utf8');
   assert.match(html, /id="export-zip"/);
@@ -107,12 +168,19 @@ function testUiWiring() {
   assert.equal(/export-json/.test(report), false);
   assert.match(report, /exportBackupZip/);
   assert.match(report, /importBackupFromFile/);
+  assert.match(report, /mergeBackup/);
+  assert.equal(
+    /replaces all proposals/.test(report),
+    false,
+    'import must not wipe/replace existing proposals'
+  );
 }
 
 const libs = load();
 await testZipRoundTrip(libs);
 testParseRejectsGarbage(libs);
 testGzPayloadShape(libs);
+testMergeAddsWithoutWipe(libs);
 testUiWiring();
 
 console.log('VERIFY_OK backup-roundtrip');
