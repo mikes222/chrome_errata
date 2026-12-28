@@ -17,6 +17,7 @@ import zlib from 'node:zlib';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const errataDir = path.resolve(__dirname, '..');
 const require = createRequire(import.meta.url);
+const manifest = JSON.parse(fs.readFileSync(path.join(errataDir, 'manifest.json'), 'utf8'));
 
 function load() {
   const jszipPath = path.join(errataDir, 'vendor', 'jszip.min.js');
@@ -61,9 +62,15 @@ async function testZipRoundTrip({ JSZip, Backup }) {
   const sample = sampleData();
   const buf = await Backup.zipBackup(JSZip, sample.entries, sample.pages, {
     type: 'nodebuffer',
+    appVersion: manifest.version,
   });
   assert.ok(buf && buf.length > 20, 'zip buffer expected');
+  const zip = await JSZip.loadAsync(buf);
+  const stored = JSON.parse(await zip.file('errata-backup.json').async('string'));
+  assert.equal(stored.version, 1, 'schema version stays 1');
+  assert.equal(stored.appVersion, manifest.version);
   const restored = await Backup.unzipBackup(JSZip, buf);
+  assert.equal(restored.appVersion, manifest.version);
   assert.equal(restored.entries.length, 1);
   assert.equal(restored.entries[0].oldText, 'teh quick');
   assert.equal(restored.entries[0].newText, 'the quick');
@@ -85,13 +92,68 @@ function testParseRejectsGarbage({ Backup }) {
 
 function testGzPayloadShape({ Backup }) {
   // Import path accepts gzip of the same JSON; verify payload is gzippable.
-  const payload = Backup.buildBackupPayload(sampleData().entries, sampleData().pages);
+  const payload = Backup.buildBackupPayload(
+    sampleData().entries,
+    sampleData().pages,
+    manifest.version
+  );
   const gz = zlib.gzipSync(Buffer.from(JSON.stringify(payload), 'utf8'));
   assert.equal(gz[0], 0x1f);
   assert.equal(gz[1], 0x8b);
   const text = zlib.gunzipSync(gz).toString('utf8');
   const restored = Backup.parseBackupObject(JSON.parse(text));
   assert.equal(restored.entries[0].id, 'abc1');
+  assert.equal(restored.appVersion, manifest.version);
+}
+
+async function testAppVersionFromManifest({ JSZip, Backup }) {
+  const sample = sampleData();
+  assert.throws(
+    () => Backup.buildBackupPayload(sample.entries, sample.pages),
+    /extension version/
+  );
+  globalThis.chrome = { runtime: { getManifest: () => manifest } };
+  try {
+    const buf = await Backup.zipBackup(JSZip, sample.entries, sample.pages, {
+      type: 'nodebuffer',
+    });
+    const restored = await Backup.unzipBackup(JSZip, buf);
+    assert.equal(restored.appVersion, manifest.version);
+  } finally {
+    delete globalThis.chrome;
+  }
+}
+
+async function testLegacyBackupWithoutAppVersion({ JSZip, Backup }) {
+  const sample = sampleData();
+  const legacy = {
+    format: 'errata-backup',
+    version: 1,
+    exportedAt: '2026-01-01T00:00:00.000Z',
+    entries: sample.entries,
+    pages: sample.pages,
+  };
+  const json = JSON.stringify(legacy);
+
+  const zip = new JSZip();
+  zip.file('errata-backup.json', json);
+  const fromZip = await Backup.unzipBackup(
+    JSZip,
+    await zip.generateAsync({ type: 'nodebuffer' })
+  );
+  const gz = zlib.gzipSync(Buffer.from(json, 'utf8'));
+  const fromGz = Backup.parseBackupObject(JSON.parse(zlib.gunzipSync(gz).toString('utf8')));
+
+  for (const restored of [fromZip, fromGz]) {
+    assert.equal(restored.appVersion, '0.1.16');
+    const existing = { entries: [{ id: 'local-only', oldText: 'local' }], pages: {} };
+    const merged = Backup.mergeBackup(existing, restored);
+    assert.deepEqual(
+      merged.entries.map((e) => e.id),
+      ['local-only', 'abc1']
+    );
+    assert.equal(merged.added, 1);
+  }
 }
 
 function testMergeAddsWithoutWipe({ Backup }) {
@@ -169,6 +231,7 @@ function testUiWiring() {
   assert.match(report, /exportBackupZip/);
   assert.match(report, /importBackupFromFile/);
   assert.match(report, /mergeBackup/);
+  assert.match(report, /appVersion:\s*chrome\.runtime\.getManifest\(\)\.version/);
   assert.equal(
     /replaces all proposals/.test(report),
     false,
@@ -180,6 +243,8 @@ const libs = load();
 await testZipRoundTrip(libs);
 testParseRejectsGarbage(libs);
 testGzPayloadShape(libs);
+await testAppVersionFromManifest(libs);
+await testLegacyBackupWithoutAppVersion(libs);
 testMergeAddsWithoutWipe(libs);
 testUiWiring();
 

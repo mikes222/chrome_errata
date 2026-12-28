@@ -8,11 +8,28 @@
   const BACKUP_FORMAT = 'errata-backup';
   const BACKUP_VERSION = 1;
   const BACKUP_JSON_NAME = 'errata-backup.json';
+  // Backups written before appVersion existed are treated as this version.
+  const LEGACY_APP_VERSION = '0.1.16';
 
-  function buildBackupPayload(entries, pages) {
+  function normalizeAppVersion(value) {
+    return typeof value === 'string' ? value.trim() : '';
+  }
+
+  function manifestVersion() {
+    const runtime = root.chrome && root.chrome.runtime;
+    if (!runtime || typeof runtime.getManifest !== 'function') return '';
+    return normalizeAppVersion(runtime.getManifest().version);
+  }
+
+  function buildBackupPayload(entries, pages, appVersion) {
+    const resolved = normalizeAppVersion(appVersion) || manifestVersion();
+    if (!resolved) {
+      throw new Error('Cannot export backup without the extension version');
+    }
     return {
       format: BACKUP_FORMAT,
       version: BACKUP_VERSION,
+      appVersion: resolved,
       exportedAt: new Date().toISOString(),
       entries: Array.isArray(entries) ? entries : [],
       pages: pages && typeof pages === 'object' && !Array.isArray(pages) ? pages : {},
@@ -36,12 +53,13 @@
       obj.pages && typeof obj.pages === 'object' && !Array.isArray(obj.pages)
         ? obj.pages
         : {};
-    return { entries: obj.entries, pages: nextPages };
+    const appVersion = normalizeAppVersion(obj.appVersion) || LEGACY_APP_VERSION;
+    return { entries: obj.entries, pages: nextPages, appVersion };
   }
 
   async function zipBackup(JSZip, entries, pages, opts) {
     const zip = new JSZip();
-    const payload = buildBackupPayload(entries, pages);
+    const payload = buildBackupPayload(entries, pages, opts && opts.appVersion);
     zip.file(BACKUP_JSON_NAME, JSON.stringify(payload, null, 2));
     // Prefer blob in extension pages; nodebuffer/uint8array for Node tests.
     const type =
@@ -144,6 +162,7 @@
     BACKUP_FORMAT,
     BACKUP_VERSION,
     BACKUP_JSON_NAME,
+    LEGACY_APP_VERSION,
     buildBackupPayload,
     parseBackupObject,
     zipBackup,

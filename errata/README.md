@@ -47,13 +47,16 @@ Click the extension icon → **Open report / export** (also reachable via
   file will be shared/viewed on its own (e.g. Android Studio, mail attachments).
 - **Export backup (.zip)** — full local dataset (`entries` + `pages`, including
   screenshots / selectors / notes) as `errata-exports/errata-backup-<ts>.zip`.
-  Inside the zip: `errata-backup.json` (`format: "errata-backup"`, version 1).
+  Inside the zip: `errata-backup.json` (`format: "errata-backup"`, schema
+  `version: 1`, and `appVersion` set to the extension version from
+  `manifest.json`, e.g. `"0.1.17"`).
   Built with vendored [JSZip 3.10.2](vendor/NOTICE.md) (no npm/build step).
 - **Import backup (.zip / .gz)** — **adds** proposals from a backup into
   `chrome.storage.local` (does not wipe existing data). Skips entries whose `id`
   already exists (keeps the local copy). Page screenshots: keeps existing URLs,
   fills missing ones from the import. Accepts the `.zip` above, or a `.gz` of
-  the same JSON (browser `DecompressionStream`).
+  the same JSON (browser `DecompressionStream`). Backups without an
+  `appVersion` field are read as version `0.1.16`.
 - **Print / Save as PDF** — uses the browser print dialog with a print-friendly layout.
 
 ### Backup round-trip test (no browser)

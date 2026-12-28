@@ -326,7 +326,9 @@ async function exportBackupZip() {
     alert('Backup libraries failed to load (vendor/jszip.min.js + backup.js).');
     return;
   }
-  const blob = await Backup.zipBackup(JSZip, entries, pages);
+  const blob = await Backup.zipBackup(JSZip, entries, pages, {
+    appVersion: chrome.runtime.getManifest().version,
+  });
   const ts = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 16);
   download(blob, `errata-exports/errata-backup-${ts}.zip`);
 }
