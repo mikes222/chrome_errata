@@ -12,6 +12,7 @@ button {
   font-size: 13px; cursor: pointer; background: #e5e7eb; color: #374151;
 }
 button.danger { background: #fee2e2; color: #b91c1c; }
+button:disabled { opacity: .5; cursor: default; }
 #empty { color: #9ca3af; padding: 40px; text-align: center; display: none; }
 
 .group { margin-bottom: 28px; }

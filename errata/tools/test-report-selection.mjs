@@ -67,6 +67,9 @@ const byId = {};
 const downloads = [];
 const alerts = [];
 let printed = 0;
+const confirms = [];
+let confirmAnswer = false;
+let stored;
 const ctx = vm.createContext({
   document: {
     body: new FakeNode('body'),
@@ -77,7 +80,7 @@ const ctx = vm.createContext({
   },
   chrome: {
     storage: {
-      local: { get: async () => ({ entries, pages }), set: async () => {} },
+      local: { get: async () => ({ entries, pages }), set: async (v) => (stored = v) },
       onChanged: { addListener() {} },
     },
     runtime: { getManifest: () => ({ version: '0.0.0' }) },
@@ -91,6 +94,7 @@ const ctx = vm.createContext({
   Blob,
   setTimeout,
   alert: (msg) => alerts.push(msg),
+  confirm: (msg) => (confirms.push(msg), confirmAnswer),
   JSZip,
   ErrataBackup: Backup,
   console,
@@ -107,10 +111,13 @@ const toggle = (input, checked) => {
 
 assert.ok(entries.every((e) => box(e.id).checked), 'all proposals start checked');
 assert.equal(byId['select-all'].checked, true);
+assert.equal(byId.clear.textContent, 'Clear all');
 
 toggle(box('alpha'), false);
 toggle(box('charlie'), false);
 assert.equal(byId['select-all'].indeterminate, true);
+assert.equal(byId.clear.textContent, 'Delete selected');
+assert.equal(byId.clear.disabled, false);
 
 // A re-render after a storage change keeps the selection.
 vm.runInContext('render()', ctx);
@@ -157,10 +164,42 @@ byId.print.listeners.click();
 assert.equal(downloads.length, 0);
 assert.equal(printed, 0);
 assert.equal(alerts.length, 3);
+assert.equal(byId.clear.disabled, true);
+await byId.clear.listeners.click();
+assert.equal(confirms.length, 0);
+assert.equal(stored, undefined);
 
 toggle(byId['select-all'], true);
 assert.ok(entries.every((e) => box(e.id).checked));
 byId.print.listeners.click();
 assert.equal(printed, 1);
+assert.equal(byId.clear.textContent, 'Clear all');
+assert.equal(byId.clear.disabled, false);
+
+toggle(box('alpha'), false);
+toggle(box('charlie'), false);
+await byId.clear.listeners.click();
+assert.equal(confirms.at(-1), 'Delete 2 selected proposals?');
+assert.equal(stored, undefined, 'cancelling deletes nothing');
+
+confirmAnswer = true;
+await byId.clear.listeners.click();
+assert.deepEqual(Array.from(stored.entries, (e) => e.id), ['alpha', 'charlie']);
+assert.deepEqual(Object.keys(stored.pages), ['https://one.example/', 'https://two.example/']);
+assert.equal(byId.clear.textContent, 'Delete selected');
+assert.equal(byId.clear.disabled, true);
+
+toggle(box('charlie'), true);
+await byId.clear.listeners.click();
+assert.equal(confirms.at(-1), 'Delete 1 selected proposal?');
+assert.deepEqual(Array.from(stored.entries, (e) => e.id), ['alpha']);
+assert.deepEqual(Object.keys(stored.pages), ['https://one.example/']);
+
+toggle(box('alpha'), true);
+assert.equal(byId.clear.textContent, 'Clear all', 'a single checked proposal is Clear all');
+await byId.clear.listeners.click();
+assert.equal(confirms.at(-1), 'Delete all stored proposals?');
+assert.equal(stored.entries.length, 0);
+assert.equal(Object.keys(stored.pages).length, 0);
 
 console.log('VERIFY_OK report-selection');

@@ -139,6 +139,10 @@ function updateSelection() {
   document.getElementById('selection-count').textContent =
     `${chosen.length} of ${entries.length} selected for export`;
 
+  const clear = document.getElementById('clear');
+  clear.textContent = chosen.length === entries.length ? 'Clear all' : 'Delete selected';
+  clear.disabled = entries.length > 0 && chosen.length === 0;
+
   const printNum = numbering(groupByUrl(chosen));
   for (const g of listEl.children) {
     let first = null;
@@ -486,12 +490,23 @@ document.getElementById('print').addEventListener('click', () => {
   window.print();
 });
 document.getElementById('clear').addEventListener('click', async () => {
-  if (confirm('Delete all stored proposals?')) {
-    entries = [];
-    pages = {};
-    await chrome.storage.local.set({ entries, pages });
-    render();
+  const count = selectedEntries().length;
+  if (count === entries.length) {
+    if (confirm('Delete all stored proposals?')) {
+      entries = [];
+      pages = {};
+      await chrome.storage.local.set({ entries, pages });
+      render();
+    }
+    return;
   }
+  if (!count) return;
+  if (!confirm(`Delete ${count} selected proposal${count === 1 ? '' : 's'}?`)) return;
+  entries = entries.filter((e) => !isSelected(e));
+  const remaining = new Set(entries.map((e) => e.url));
+  pages = Object.fromEntries(Object.entries(pages).filter(([url]) => remaining.has(url)));
+  await chrome.storage.local.set({ entries, pages });
+  render();
 });
 
 chrome.storage.onChanged.addListener((changes, area) => {

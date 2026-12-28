@@ -72,6 +72,10 @@ Click the extension icon → **Open report / export** (also reachable via
   at the top toggles every proposal. All proposals start checked, and the
   selection lasts only while the report is open. The Markdown export, the backup
   zip and Print / Save as PDF contain only the checked proposals.
+- **Clear all** deletes every proposal and page screenshot after a confirmation.
+  When some proposals are unchecked, the button reads **Delete selected** and,
+  after confirming, deletes only the checked proposals plus page screenshots
+  for pages with no proposals left. It is disabled when nothing is checked.
 - Click the page URL above a group to open that page in a new tab. The Markdown
   export uses the same new-tab links (as HTML anchors, since Markdown has no
   new-window syntax), and a saved PDF keeps the URL clickable.
