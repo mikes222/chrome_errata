@@ -28,6 +28,40 @@ element in question). Additionally, the full visible viewport is stored once
 per page URL and shown as context at the top of each page group in the
 report.
 
+## Entry ids
+
+Each new correction gets a stable `id`, so the same text on the same page
+produces the same id on any machine. The id is the lowercase hex SHA-256
+(Web Crypto) of a canonical string built from these fields, in this order:
+
+1. `url` — URL of the document that contains the element (the iframe's own URL
+   for iframe picks)
+2. `topUrl` — URL of the top-level page; stored only for iframe picks and equal
+   to `url` otherwise
+3. `selector`
+4. `tag`
+5. `oldText`
+6. `lang`
+
+Each value is converted to a string (missing values become `""`), normalized to
+Unicode NFC, has `\r\n` and `\r` replaced by `\n`, and is trimmed. The canonical
+string is the compact JSON array of `[field, value]` pairs in that order,
+encoded as UTF-8:
+
+```json
+[["url","https://example.com/"],["topUrl","https://example.com/"],["selector","p"],["tag","p"],["oldText","teh quick"],["lang","en"]]
+```
+
+Title, proposal, note, timestamp and screenshot are not part of the id. The
+service worker computes it in `entry-id.js`, because Web Crypto is unavailable
+to content scripts on plain `http://` pages. Differences in the URL (query or
+fragment), the DOM structure, or the rendered text give a different id.
+
+If a proposal with the same id is already stored, saving keeps the existing one
+and the editor stays open with a notice. Edit or delete the existing proposal in
+the report. Ids created by earlier versions are kept unchanged, including when
+importing older backups.
+
 ## Review & export
 
 Click the extension icon → **Open report / export** (also reachable via
@@ -68,6 +102,12 @@ Click the extension icon → **Open report / export** (also reachable via
 node errata\tools\test-backup-roundtrip.mjs
 ```
 
+### Entry id test (no browser)
+
+```bat
+node errata\tools\test-entry-id.mjs
+```
+
 ### Report link test (no browser)
 
 ```bat
@@ -82,6 +122,7 @@ node errata\tools\test-report-links.mjs
 | `picker-coordination.js` | Shared multi-frame claim/pause/epoch rules (also used by tests) |
 | `picker.js` | Element picker + correction editor (shadow DOM overlay) |
 | `service-worker.js` | Screenshot capture + storage writes |
+| `entry-id.js` | Stable SHA-256 entry ids shared with Node tests |
 | `popup.html` / `popup.js` | Toolbar popup: start picking, open report |
 | `report.html` / `report.js` / `report.css` | Review, edit and export all proposals |
 | `backup.js` | Backup zip/gz helpers shared with Node tests |

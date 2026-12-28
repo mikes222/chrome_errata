@@ -1,9 +1,13 @@
 // Service worker for the Errata extension.
 // Handles requests from content scripts:
 //   tc-capture  — take a screenshot of the visible tab
+//   tc-entry-id — compute the stable entry id and report whether it exists
 //   tc-save     — append a correction entry to chrome.storage.local
 //   tc-claim / tc-release / tc-stop-all — multi-frame picker coordination
 // This file performs no network access and loads no external code.
+
+// Web Crypto is always available here, unlike in content scripts on http pages.
+importScripts('entry-id.js');
 
 async function captureTab(sender) {
   const image = await chrome.tabs.captureVisibleTab(sender.tab.windowId, {
@@ -12,9 +16,29 @@ async function captureTab(sender) {
   return { ok: true, dataUrl: image };
 }
 
-async function saveEntry(entry, pageScreenshot) {
+const hasEntryId = (entries, id) => entries.some((e) => e && e.id === id);
+
+async function entryIdStatus(entry) {
+  const id = await ErrataEntryId.computeEntryId(entry);
   const { entries } = await chrome.storage.local.get({ entries: [] });
-  entries.push(entry);
+  return { ok: true, id, duplicate: hasEntryId(entries, id) };
+}
+
+// Serialize saves so two concurrent writes cannot both pass the duplicate check.
+let saveQueue = Promise.resolve();
+function queueSave(entry, pageScreenshot) {
+  const run = saveQueue.then(() => saveEntry(entry, pageScreenshot));
+  saveQueue = run.catch(() => {});
+  return run;
+}
+
+async function saveEntry(entry, pageScreenshot) {
+  const id = await ErrataEntryId.computeEntryId(entry);
+  const { entries } = await chrome.storage.local.get({ entries: [] });
+  if (hasEntryId(entries, id)) {
+    return { ok: false, duplicate: true, id, count: entries.length };
+  }
+  entries.push({ ...entry, id });
   await chrome.storage.local.set({ entries });
   if (pageScreenshot) {
     const { pages } = await chrome.storage.local.get({ pages: {} });
@@ -25,7 +49,7 @@ async function saveEntry(entry, pageScreenshot) {
     };
     await chrome.storage.local.set({ pages });
   }
-  return { ok: true, count: entries.length };
+  return { ok: true, id, count: entries.length };
 }
 
 /** Fan a coordination message out to every reachable frame in the sender's tab. */
@@ -60,8 +84,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   let work;
   if (msg.type === 'tc-capture') {
     work = captureTab(sender);
+  } else if (msg.type === 'tc-entry-id') {
+    work = entryIdStatus(msg.entry);
   } else if (msg.type === 'tc-save') {
-    work = saveEntry(msg.entry, msg.pageScreenshot);
+    work = queueSave(msg.entry, msg.pageScreenshot);
   } else if (
     msg.type === 'tc-claim' ||
     msg.type === 'tc-release' ||

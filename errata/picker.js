@@ -373,13 +373,13 @@
     }
   }
 
-  function showToast(msg) {
+  function showToast(msg, ms = 1800) {
     ensureUI();
     showTopLayer();
     toast.textContent = msg;
     toast.style.display = 'block';
     clearTimeout(showToast._t);
-    showToast._t = setTimeout(() => (toast.style.display = 'none'), 1800);
+    showToast._t = setTimeout(() => (toast.style.display = 'none'), ms);
   }
 
   function moveHighlight(el) {
@@ -752,6 +752,9 @@
   function fillEditorForm(orig) {
     panelShadow.querySelector('.orig').textContent =
       orig || '(no text — describe the target in the note)';
+    const hint = panelShadow.querySelector('.hint');
+    hint.textContent = 'Esc — cancel · Ctrl+Enter — save';
+    hint.style.color = '';
     const ta = panelShadow.querySelector('.new');
     ta.value = orig || '';
     panelShadow.querySelector('.note').value = '';
@@ -931,10 +934,12 @@
 
   async function saveEntry() {
     if (!currentEl && !remotePick) return;
+    const saveBtn = panelShadow.querySelector('.save');
+    if (saveBtn.disabled) return;
     // Snapshot before closing the dialog for the screenshot.
     const rect = remotePick ? { ...remotePick.rect } : viewportRectOf(currentEl);
     const base = remotePick
-      ? { ...remotePick.entry }
+      ? { ...remotePick.entry, topUrl: location.href }
       : {
           url: location.href,
           title: document.title,
@@ -945,15 +950,37 @@
         };
     const entry = {
       ...base,
-      id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+      id: '',
       newText: panelShadow.querySelector('.new').value,
       note: panelShadow.querySelector('.note').value.trim(),
       createdAt: new Date().toISOString(),
       screenshot: '',
     };
 
-    const saveBtn = panelShadow.querySelector('.save');
     saveBtn.disabled = true;
+    const savingTarget = remotePick || currentEl;
+    try {
+      // The service worker computes the SHA-256 id (see entry-id.js).
+      const status = await chrome.runtime.sendMessage({ type: 'tc-entry-id', entry: base });
+      if (!status || !status.ok) throw new Error((status && status.error) || 'no entry id');
+      if ((remotePick || currentEl) !== savingTarget) {
+        saveBtn.disabled = false;
+        return;
+      }
+      if (status.duplicate) {
+        const hint = panelShadow.querySelector('.hint');
+        hint.textContent =
+          'Already saved for this text. The existing proposal was kept; edit or delete it in the report.';
+        hint.style.color = '#b91c1c';
+        saveBtn.disabled = false;
+        return;
+      }
+      entry.id = status.id;
+    } catch (err) {
+      saveBtn.disabled = false;
+      showToast('Error: ' + err);
+      return;
+    }
     try {
       // Hide our own UI so it doesn't appear in the screenshot.
       // Keep claim until finally/closeEditor so frames stay paused during capture.
@@ -975,7 +1002,11 @@
       if (host) host.style.visibility = '';
       showTopLayer();
       // closeEditor below releases claim; toast after so picking is already unlocked
-      showToast(res && res.ok ? `Saved (${res.count} total)` : 'Save failed');
+      if (res && res.duplicate) {
+        showToast('Already saved for this text; kept the existing proposal', 4000);
+      } else {
+        showToast(res && res.ok ? `Saved (${res.count} total)` : 'Save failed');
+      }
     } catch (err) {
       if (host) host.style.visibility = '';
       showTopLayer();
