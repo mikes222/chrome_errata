@@ -70,22 +70,19 @@ Click the extension icon → **Open report / export** (also reachable via
 - Edit proposals/notes inline, or delete entries.
 - Each proposal has an **Include in export** checkbox below it, and **Select all**
   at the top toggles every proposal. All proposals start checked, and the
-  selection lasts only while the report is open. Markdown exports, the backup
+  selection lasts only while the report is open. The Markdown export, the backup
   zip and Print / Save as PDF contain only the checked proposals.
 - Click the page URL above a group to open that page in a new tab. The Markdown
-  exports use the same new-tab links (as HTML anchors, since Markdown has no
+  export uses the same new-tab links (as HTML anchors, since Markdown has no
   new-window syntax), and a saved PDF keeps the URL clickable.
 - Click a screenshot (entry crop or page viewport) to open it at the **stored**
   resolution in a lightbox — CSS only scales them down in the list. Entry
   images are cropped around the target at capture (+ ~160px pad); page images
   are the full visible tab capture. There is no larger original beyond that.
-- **Export Markdown + images** — downloads `Downloads/errata-exports/<timestamp>/`
-  containing `report.md` and `images/NNN.png`, ready to commit to git or send by mail.
-  The .md references the images relatively — keep the `images/` folder next to
-  `report.md` (if you move only the .md, images won't render).
-- **Export .md (embedded images)** — a single self-contained
-  `report-embedded.md` with screenshots inlined as base64. Use this when the
-  file will be shared/viewed on its own (e.g. Android Studio, mail attachments).
+- **Export Markdown** — downloads a single self-contained
+  `Downloads/errata-exports/<timestamp>/report-embedded.md` with screenshots
+  inlined as base64, ready to share or view on its own (e.g. Android Studio,
+  mail attachments).
 - **Export backup (.zip)** — full local dataset (`entries` + `pages`, including
   screenshots / selectors / notes) as `errata-exports/errata-backup-<ts>.zip`.
   Inside the zip: `errata-backup.json` (`format: "errata-backup"`, schema

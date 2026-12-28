@@ -89,7 +89,6 @@ const ctx = vm.createContext({
     revokeObjectURL() {},
   }),
   Blob,
-  atob,
   setTimeout,
   alert: (msg) => alerts.push(msg),
   JSZip,
@@ -118,20 +117,20 @@ vm.runInContext('render()', ctx);
 assert.equal(box('alpha').checked, false);
 assert.equal(box('bravo').checked, true);
 
-for (const embed of [false, true]) {
-  downloads.length = 0;
-  await vm.runInContext(`exportMarkdown(${embed})`, ctx);
-  const mdFile = downloads.find((d) => d.filename.endsWith('.md'));
-  const md = await mdFile.blob.text();
-  for (const id of ['bravo', 'delta']) assert.ok(md.includes(`old-${id}`));
-  for (const id of ['alpha', 'charlie']) assert.equal(md.includes(id), false, id);
-  assert.equal(md.includes('two.example'), false);
-  assert.match(md, /\*\*Proposals:\*\* 2\n/);
-  if (!embed) {
-    const images = downloads.filter((d) => d.filename.endsWith('.png'));
-    assert.equal(images.length, 4, 'two page and two entry screenshots');
-  }
-}
+const html = fs.readFileSync(path.join(errataDir, 'report.html'), 'utf8');
+assert.match(html, /<button id="export-md">Export Markdown<\/button>/);
+assert.equal(/export-md-embed|Markdown \+ images/.test(html), false);
+
+downloads.length = 0;
+byId['export-md'].listeners.click();
+assert.equal(downloads.length, 1, 'Markdown export is a single file');
+assert.match(downloads[0].filename, /report-embedded\.md$/);
+const md = await downloads[0].blob.text();
+for (const id of ['bravo', 'delta']) assert.ok(md.includes(`old-${id}`));
+for (const id of ['alpha', 'charlie']) assert.equal(md.includes(id), false, id);
+assert.equal(md.includes('two.example'), false);
+assert.match(md, /\*\*Proposals:\*\* 2\n/);
+assert.equal(md.split(`src="${png}"`).length - 1, 4, 'two page and two entry screenshots');
 
 downloads.length = 0;
 await vm.runInContext('exportBackupZip()', ctx);
@@ -152,7 +151,7 @@ assert.equal(cards()[0].classes.has('unselected'), true);
 toggle(byId['select-all'], false);
 assert.ok(entries.every((e) => !box(e.id).checked));
 downloads.length = 0;
-await vm.runInContext('exportMarkdown(false)', ctx);
+await vm.runInContext('exportMarkdown()', ctx);
 await vm.runInContext('exportBackupZip()', ctx);
 byId.print.listeners.click();
 assert.equal(downloads.length, 0);

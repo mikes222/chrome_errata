@@ -268,15 +268,6 @@ function field(label, fill) {
 
 // ---------- export ----------
 
-function dataUrlToBlob(dataUrl) {
-  const [meta, b64] = dataUrl.split(',');
-  const mime = /data:(.*?);/.exec(meta)[1];
-  const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return new Blob([bytes], { type: mime });
-}
-
 function download(blob, filename) {
   const url = URL.createObjectURL(blob);
   chrome.downloads.download({ url, filename, saveAs: false }, () =>
@@ -329,9 +320,7 @@ function numbering(byUrl) {
   return num;
 }
 
-function buildMarkdown(byUrl, num, embed) {
-  const imgSrc = (e) =>
-    embed ? e.screenshot : `images/${String(num.get(e)).padStart(3, '0')}.png`;
+function buildMarkdown(byUrl, num) {
   const included = entries.filter((e) => num.has(e));
 
   let md = `# Errata — correction proposals\n\n`;
@@ -347,17 +336,14 @@ function buildMarkdown(byUrl, num, embed) {
       ` | ${escCell(truncate(e.oldText, 45))} | ${escCell(truncate(e.newText, 45))} |\n`;
   }
 
-  let gi = 0;
   for (const [url, items] of byUrl) {
-    gi++;
     md += `\n---\n\n## ${escLink(items[0].title || url)}\n\n`;
     md += `${mdPageLink(url, url)}${items[0].lang ? ' · `lang: ' + items[0].lang + '`' : ''}`;
     md += ` · ${items.length} proposal${items.length === 1 ? '' : 's'}\n`;
 
     const ps = pages[url] && pages[url].screenshot;
     if (ps) {
-      const src = embed ? ps : `images/site-${String(gi).padStart(3, '0')}.png`;
-      md += `\n<p><img src="${src}" width="560" alt="page screenshot"></p>\n`;
+      md += `\n<p><img src="${ps}" width="560" alt="page screenshot"></p>\n`;
     }
 
     for (const e of items) {
@@ -366,7 +352,7 @@ function buildMarkdown(byUrl, num, embed) {
       md += `**Proposed**\n${quote(e.newText)}\n`;
       if (e.note) md += `\n**Note** — ${e.note}\n`;
       if (e.screenshot) {
-        md += `\n<p><img src="${imgSrc(e)}" width="560" alt="screenshot"></p>\n`;
+        md += `\n<p><img src="${e.screenshot}" width="560" alt="screenshot"></p>\n`;
       }
       if (e.note || e.screenshot) md += '\n';
     }
@@ -380,35 +366,16 @@ function exportSelection() {
   return chosen;
 }
 
-async function exportMarkdown(embed) {
+async function exportMarkdown() {
   const chosen = exportSelection();
   if (!chosen.length) return;
   const ts = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 16);
-  const dir = `errata-exports/${ts}`;
   const byUrl = groupByUrl(chosen);
-  const num = numbering(byUrl);
-
-  if (!embed) {
-    let gi = 0;
-    for (const url of byUrl.keys()) {
-      gi++;
-      const ps = pages[url] && pages[url].screenshot;
-      if (ps) {
-        download(
-          dataUrlToBlob(ps),
-          `${dir}/images/site-${String(gi).padStart(3, '0')}.png`
-        );
-      }
-    }
-    for (const e of chosen) {
-      if (!e.screenshot) continue;
-      const name = `images/${String(num.get(e)).padStart(3, '0')}.png`;
-      download(dataUrlToBlob(e.screenshot), `${dir}/${name}`);
-    }
-  }
-  const md = buildMarkdown(byUrl, num, embed);
-  const file = embed ? 'report-embedded.md' : 'report.md';
-  download(new Blob([md], { type: 'text/markdown' }), `${dir}/${file}`);
+  const md = buildMarkdown(byUrl, numbering(byUrl));
+  download(
+    new Blob([md], { type: 'text/markdown' }),
+    `errata-exports/${ts}/report-embedded.md`
+  );
 }
 
 // ---------- backup zip / gz (full chrome.storage.local dataset) ----------
@@ -492,8 +459,7 @@ async function importBackupFromFile(file) {
 
 // ---------- toolbar ----------
 
-document.getElementById('export-md').addEventListener('click', () => exportMarkdown(false));
-document.getElementById('export-md-embed').addEventListener('click', () => exportMarkdown(true));
+document.getElementById('export-md').addEventListener('click', () => exportMarkdown());
 document.getElementById('export-zip').addEventListener('click', () => {
   exportBackupZip().catch((err) => alert('Export failed: ' + err.message));
 });

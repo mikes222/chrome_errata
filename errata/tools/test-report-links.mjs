@@ -79,21 +79,19 @@ assert.equal(a.rel, 'noopener noreferrer');
 assert.equal(a.textContent, url);
 assert.equal(plain.find((n) => n.tagName === 'A'), null, 'about: URLs stay plain text');
 
-for (const embed of [false, true]) {
-  const md = vm.runInContext(
-    `(() => { const g = groupByUrl(); return buildMarkdown(g, numbering(g), ${embed}); })()`,
-    ctx
+const md = vm.runInContext(
+  '(() => { const g = groupByUrl(); return buildMarkdown(g, numbering(g)); })()',
+  ctx
+);
+const anchors = md.match(/<a [^>]*>/g) || [];
+assert.equal(anchors.length, 2, 'overview and section URL are anchors');
+for (const tag of anchors) {
+  assert.equal(
+    tag,
+    '<a href="https://example.com/a_b?x=1&amp;y=2" target="_blank" rel="noopener noreferrer">'
   );
-  const anchors = md.match(/<a [^>]*>/g) || [];
-  assert.equal(anchors.length, 2, 'overview and section URL are anchors');
-  for (const tag of anchors) {
-    assert.equal(
-      tag,
-      '<a href="https://example.com/a_b?x=1&amp;y=2" target="_blank" rel="noopener noreferrer">'
-    );
-  }
-  assert.match(md, /A &lt;b&gt; &#124; c<\/a>/);
-  assert.equal(/\]\(https:/.test(md), false);
 }
+assert.match(md, /A &lt;b&gt; &#124; c<\/a>/);
+assert.equal(/\]\(https:/.test(md), false);
 
 console.log('VERIFY_OK report-links');
