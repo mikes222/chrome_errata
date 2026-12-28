@@ -57,6 +57,29 @@ function persist() {
 
 // ---------- render ----------
 
+// Only link real page addresses; imported backups may hold other schemes.
+function linkableUrl(url) {
+  if (typeof url !== 'string') return '';
+  try {
+    const { protocol } = new URL(url);
+    return ['http:', 'https:', 'file:'].includes(protocol) ? url : '';
+  } catch {
+    return '';
+  }
+}
+
+function pageLink(url) {
+  const href = linkableUrl(url);
+  if (!href) return document.createTextNode(url == null ? '' : String(url));
+  const a = document.createElement('a');
+  a.className = 'page-link';
+  a.href = href;
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  a.textContent = url;
+  return a;
+}
+
 function render() {
   listEl.innerHTML = '';
   emptyEl.style.display = entries.length ? 'none' : 'block';
@@ -73,7 +96,7 @@ function render() {
     const info = document.createElement('div');
     info.className = 'group-info';
     const h = document.createElement('h2');
-    h.textContent = url;
+    h.appendChild(pageLink(url));
     const meta = document.createElement('div');
     meta.className = 'meta';
     meta.textContent =
@@ -226,6 +249,22 @@ const escCell = (s) => (s || '').replace(/\|/g, '\\|').replace(/\n/g, ' ');
 const escLink = (s) => (s || '').replace(/\[/g, '\\[').replace(/\]/g, '\\]');
 const escCode = (s) => '`' + (s || '').replace(/`/g, "'") + '`';
 
+const escHtml = (s) =>
+  String(s == null ? '' : s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/\|/g, '&#124;')
+    .replace(/\r?\n/g, ' ');
+
+// Markdown has no new-window syntax, so page links are emitted as HTML.
+function mdPageLink(url, label) {
+  const href = linkableUrl(url);
+  if (!href) return escLink(escCell(label));
+  return `<a href="${escHtml(href)}" target="_blank" rel="noopener noreferrer">${escHtml(label)}</a>`;
+}
+
 function groupByUrl() {
   const byUrl = new Map();
   for (const e of entries) {
@@ -255,7 +294,7 @@ function buildMarkdown(byUrl, num, embed) {
   md += `| # | Page | Selector | Current | Proposed |\n`;
   md += `|---|------|----------|---------|----------|\n`;
   for (const e of entries) {
-    md += `| ${num.get(e)} | [${escLink(escCell(truncate(e.title || e.url, 30)))}](${e.url})` +
+    md += `| ${num.get(e)} | ${mdPageLink(e.url, truncate(e.title || e.url, 30))}` +
       ` | ${escCode(truncate(e.selector, 30))}` +
       ` | ${escCell(truncate(e.oldText, 45))} | ${escCell(truncate(e.newText, 45))} |\n`;
   }
@@ -264,7 +303,7 @@ function buildMarkdown(byUrl, num, embed) {
   for (const [url, items] of byUrl) {
     gi++;
     md += `\n---\n\n## ${escLink(items[0].title || url)}\n\n`;
-    md += `${url}${items[0].lang ? ' · `lang: ' + items[0].lang + '`' : ''}`;
+    md += `${mdPageLink(url, url)}${items[0].lang ? ' · `lang: ' + items[0].lang + '`' : ''}`;
     md += ` · ${items.length} proposal${items.length === 1 ? '' : 's'}\n`;
 
     const ps = pages[url] && pages[url].screenshot;

@@ -34,6 +34,9 @@ Click the extension icon → **Open report / export** (also reachable via
 `chrome-extension://<id>/report.html`).
 
 - Edit proposals/notes inline, or delete entries.
+- Click the page URL above a group to open that page in a new tab. The Markdown
+  exports use the same new-tab links (as HTML anchors, since Markdown has no
+  new-window syntax), and a saved PDF keeps the URL clickable.
 - Click a screenshot (entry crop or page viewport) to open it at the **stored**
   resolution in a lightbox — CSS only scales them down in the list. Entry
   images are cropped around the target at capture (+ ~160px pad); page images
@@ -63,6 +66,12 @@ Click the extension icon → **Open report / export** (also reachable via
 
 ```bat
 node errata\tools\test-backup-roundtrip.mjs
+```
+
+### Report link test (no browser)
+
+```bat
+node errata\tools\test-report-links.mjs
 ```
 
 ## Files
