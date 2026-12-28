@@ -1,0 +1,167 @@
+/**
+ * Checks that report exports contain only checked proposals (no browser).
+ *
+ *   node errata/tools/test-report-selection.mjs
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const errataDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const require = createRequire(import.meta.url);
+const JSZip = require(path.join(errataDir, 'vendor', 'jszip.min.js'));
+const Backup = require(path.join(errataDir, 'backup.js'));
+
+class FakeNode {
+  constructor(tag) {
+    this.tagName = tag.toUpperCase();
+    this.children = [];
+    this.style = {};
+    this.dataset = {};
+    this.listeners = {};
+    this.classes = new Set();
+    this.classList = {
+      add: (c) => this.classes.add(c),
+      toggle: (c, on) => (on ? this.classes.add(c) : this.classes.delete(c)),
+    };
+    this.textContent = '';
+  }
+  appendChild(child) { this.children.push(child); return child; }
+  append(...nodes) { this.children.push(...nodes); }
+  addEventListener(type, fn) { this.listeners[type] = fn; }
+  set innerHTML(_) { this.children = []; }
+  querySelectorAll(sel) {
+    const cls = sel.slice(1);
+    return this.children.flatMap((c) => [
+      ...((c.className || '').split(' ').includes(cls) ? [c] : []),
+      ...c.querySelectorAll(sel),
+    ]);
+  }
+  querySelector(sel) {
+    if (sel === 'img') return null;
+    const [cls, tag] = sel.split(' ');
+    const node = this.querySelectorAll(cls)[0];
+    return tag ? node.children.find((c) => c.tagName === tag.toUpperCase()) : node;
+  }
+}
+
+const png = 'data:image/png;base64,AAAA';
+const entry = (id, url) => ({
+  id, url, title: `title-${id}`, selector: `sel-${id}`,
+  oldText: `old-${id}`, newText: `new-${id}`, note: `note-${id}`, screenshot: png,
+});
+const entries = [
+  entry('alpha', 'https://one.example/'),
+  entry('bravo', 'https://one.example/'),
+  entry('charlie', 'https://two.example/'),
+  entry('delta', 'https://three.example/'),
+];
+const pages = Object.fromEntries(
+  entries.map((e) => [e.url, { screenshot: png, title: e.title }])
+);
+
+const byId = {};
+const downloads = [];
+const alerts = [];
+let printed = 0;
+const ctx = vm.createContext({
+  document: {
+    body: new FakeNode('body'),
+    getElementById: (id) => (byId[id] ||= new FakeNode('div')),
+    createElement: (tag) => new FakeNode(tag),
+    createTextNode: (text) => Object.assign(new FakeNode('#text'), { textContent: text }),
+    addEventListener() {},
+  },
+  chrome: {
+    storage: {
+      local: { get: async () => ({ entries, pages }), set: async () => {} },
+      onChanged: { addListener() {} },
+    },
+    runtime: { getManifest: () => ({ version: '0.0.0' }) },
+    downloads: { download: ({ url, filename }) => downloads.push({ blob: url, filename }) },
+  },
+  window: { print: () => printed++ },
+  URL: Object.assign(class extends URL {}, {
+    createObjectURL: (blob) => blob,
+    revokeObjectURL() {},
+  }),
+  Blob,
+  atob,
+  setTimeout,
+  alert: (msg) => alerts.push(msg),
+  JSZip,
+  ErrataBackup: Backup,
+  console,
+});
+vm.runInContext(fs.readFileSync(path.join(errataDir, 'report.js'), 'utf8'), ctx);
+await new Promise((r) => setTimeout(r, 0));
+
+const cards = () => byId.list.querySelectorAll('.card');
+const box = (id) => cards().find((c) => c.entry.id === id).querySelector('.select-item input');
+const toggle = (input, checked) => {
+  input.checked = checked;
+  input.listeners.change({ target: input });
+};
+
+assert.ok(entries.every((e) => box(e.id).checked), 'all proposals start checked');
+assert.equal(byId['select-all'].checked, true);
+
+toggle(box('alpha'), false);
+toggle(box('charlie'), false);
+assert.equal(byId['select-all'].indeterminate, true);
+
+// A re-render after a storage change keeps the selection.
+vm.runInContext('render()', ctx);
+assert.equal(box('alpha').checked, false);
+assert.equal(box('bravo').checked, true);
+
+for (const embed of [false, true]) {
+  downloads.length = 0;
+  await vm.runInContext(`exportMarkdown(${embed})`, ctx);
+  const mdFile = downloads.find((d) => d.filename.endsWith('.md'));
+  const md = await mdFile.blob.text();
+  for (const id of ['bravo', 'delta']) assert.ok(md.includes(`old-${id}`));
+  for (const id of ['alpha', 'charlie']) assert.equal(md.includes(id), false, id);
+  assert.equal(md.includes('two.example'), false);
+  assert.match(md, /\*\*Proposals:\*\* 2\n/);
+  if (!embed) {
+    const images = downloads.filter((d) => d.filename.endsWith('.png'));
+    assert.equal(images.length, 4, 'two page and two entry screenshots');
+  }
+}
+
+downloads.length = 0;
+await vm.runInContext('exportBackupZip()', ctx);
+const zip = await JSZip.loadAsync(downloads[0].blob);
+const backup = JSON.parse(await zip.file('errata-backup.json').async('string'));
+assert.deepEqual(backup.entries.map((e) => e.id), ['bravo', 'delta']);
+assert.deepEqual(Object.keys(backup.pages), ['https://one.example/', 'https://three.example/']);
+assert.deepEqual(Object.keys(backup), ['format', 'version', 'appVersion', 'exportedAt', 'entries', 'pages']);
+assert.equal('checked' in backup.entries[0], false);
+
+const groups = byId.list.children;
+assert.equal(groups[1].classes.has('unselected'), true, 'empty group hidden in print');
+assert.equal(groups[0].querySelector('.print-meta').textContent, 'title-bravo');
+const bravo = cards().find((c) => c.entry.id === 'bravo');
+assert.equal(bravo.querySelector('.num').dataset.printNum, 1);
+assert.equal(cards()[0].classes.has('unselected'), true);
+
+toggle(byId['select-all'], false);
+assert.ok(entries.every((e) => !box(e.id).checked));
+downloads.length = 0;
+await vm.runInContext('exportMarkdown(false)', ctx);
+await vm.runInContext('exportBackupZip()', ctx);
+byId.print.listeners.click();
+assert.equal(downloads.length, 0);
+assert.equal(printed, 0);
+assert.equal(alerts.length, 3);
+
+toggle(byId['select-all'], true);
+assert.ok(entries.every((e) => box(e.id).checked));
+byId.print.listeners.click();
+assert.equal(printed, 1);
+
+console.log('VERIFY_OK report-selection');

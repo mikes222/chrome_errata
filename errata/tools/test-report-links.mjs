@@ -16,13 +16,26 @@ class FakeNode {
     this.tagName = tag.toUpperCase();
     this.children = [];
     this.style = {};
-    this.classList = { add() {} };
+    this.classList = { add() {}, toggle() {} };
+    this.dataset = {};
     this.textContent = '';
+  }
+  querySelectorAll(sel) {
+    const cls = sel.slice(1);
+    return this.children.flatMap((c) => [
+      ...(c.className === cls ? [c] : []),
+      ...c.querySelectorAll(sel),
+    ]);
   }
   appendChild(child) { this.children.push(child); return child; }
   append(...nodes) { this.children.push(...nodes); }
   addEventListener() {}
-  querySelector() { return null; }
+  querySelector(sel) {
+    if (sel === 'img') return null;
+    const [cls, tag] = sel.slice(1).split(' ');
+    const node = this.find((n) => (n.className || '').split(' ').includes(cls));
+    return tag ? node.find((n) => n.tagName === tag.toUpperCase()) : node;
+  }
   set innerHTML(_) { this.children = []; }
   find(pred) {
     if (pred(this)) return this;

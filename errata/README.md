@@ -68,6 +68,10 @@ Click the extension icon → **Open report / export** (also reachable via
 `chrome-extension://<id>/report.html`).
 
 - Edit proposals/notes inline, or delete entries.
+- Each proposal has an **Include in export** checkbox below it, and **Select all**
+  at the top toggles every proposal. All proposals start checked, and the
+  selection lasts only while the report is open. Markdown exports, the backup
+  zip and Print / Save as PDF contain only the checked proposals.
 - Click the page URL above a group to open that page in a new tab. The Markdown
   exports use the same new-tab links (as HTML anchors, since Markdown has no
   new-window syntax), and a saved PDF keeps the URL clickable.
@@ -106,6 +110,12 @@ node errata\tools\test-backup-roundtrip.mjs
 
 ```bat
 node errata\tools\test-entry-id.mjs
+```
+
+### Report selection test (no browser)
+
+```bat
+node errata\tools\test-report-selection.mjs
 ```
 
 ### Report link test (no browser)

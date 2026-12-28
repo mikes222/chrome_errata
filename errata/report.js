@@ -4,6 +4,11 @@ const lightboxEl = document.getElementById('lightbox');
 const lightboxImg = lightboxEl && lightboxEl.querySelector('img');
 let entries = [];
 let pages = {};
+// Export selection for this open report; anything not listed here is checked.
+const unchecked = new Set();
+const selectionKey = (e) => (e.id != null ? String(e.id) : e);
+const isSelected = (e) => !unchecked.has(selectionKey(e));
+const selectedEntries = () => entries.filter(isSelected);
 
 // Screenshots in storage are full PNG data URLs (not separate thumbs).
  // Entry shots are cropped around the element (+ ~160px pad) at capture DPR;
@@ -80,6 +85,8 @@ function pageLink(url) {
   return a;
 }
 
+const groupMeta = (e) => (e.title || '') + (e.lang ? ' · lang: ' + e.lang : '');
+
 function render() {
   listEl.innerHTML = '';
   emptyEl.style.display = entries.length ? 'none' : 'block';
@@ -98,10 +105,11 @@ function render() {
     const h = document.createElement('h2');
     h.appendChild(pageLink(url));
     const meta = document.createElement('div');
-    meta.className = 'meta';
-    meta.textContent =
-      (items[0].title || '') + (items[0].lang ? ' · lang: ' + items[0].lang : '');
-    info.append(h, meta);
+    meta.className = 'meta no-print';
+    meta.textContent = groupMeta(items[0]);
+    const printMeta = document.createElement('div');
+    printMeta.className = 'meta print-only print-meta';
+    info.append(h, meta, printMeta);
     head.appendChild(info);
 
     const ps = pages[url] && pages[url].screenshot;
@@ -118,11 +126,38 @@ function render() {
     items.forEach((e) => g.appendChild(card(e, num.get(e))));
     listEl.appendChild(g);
   }
+  updateSelection();
+}
+
+function updateSelection() {
+  const chosen = selectedEntries();
+  const bar = document.getElementById('selection');
+  const all = document.getElementById('select-all');
+  bar.style.display = entries.length ? 'flex' : 'none';
+  all.checked = chosen.length === entries.length;
+  all.indeterminate = chosen.length > 0 && chosen.length < entries.length;
+  document.getElementById('selection-count').textContent =
+    `${chosen.length} of ${entries.length} selected for export`;
+
+  const printNum = numbering(groupByUrl(chosen));
+  for (const g of listEl.children) {
+    let first = null;
+    for (const c of g.querySelectorAll('.card')) {
+      const on = isSelected(c.entry);
+      if (on && !first) first = c.entry;
+      c.classList.toggle('unselected', !on);
+      c.querySelector('.select-item input').checked = on;
+      c.querySelector('.num').dataset.printNum = printNum.get(c.entry) || '';
+    }
+    g.classList.toggle('unselected', !first);
+    g.querySelector('.print-meta').textContent = first ? groupMeta(first) : '';
+  }
 }
 
 function card(e, num) {
   const div = document.createElement('div');
   div.className = 'card';
+  div.entry = e;
 
   const imgSide = document.createElement('div');
   if (e.screenshot) {
@@ -204,7 +239,19 @@ function card(e, num) {
   row.appendChild(del);
   body.appendChild(row);
 
-  div.append(imgSide, body);
+  const select = document.createElement('label');
+  select.className = 'select-item no-print';
+  const box = document.createElement('input');
+  box.type = 'checkbox';
+  box.checked = isSelected(e);
+  box.addEventListener('change', () => {
+    if (box.checked) unchecked.delete(selectionKey(e));
+    else unchecked.add(selectionKey(e));
+    updateSelection();
+  });
+  select.append(box, document.createTextNode(' Include in export'));
+
+  div.append(imgSide, body, select);
   return div;
 }
 
@@ -265,9 +312,9 @@ function mdPageLink(url, label) {
   return `<a href="${escHtml(href)}" target="_blank" rel="noopener noreferrer">${escHtml(label)}</a>`;
 }
 
-function groupByUrl() {
+function groupByUrl(list = entries) {
   const byUrl = new Map();
-  for (const e of entries) {
+  for (const e of list) {
     if (!byUrl.has(e.url)) byUrl.set(e.url, []);
     byUrl.get(e.url).push(e);
   }
@@ -285,15 +332,16 @@ function numbering(byUrl) {
 function buildMarkdown(byUrl, num, embed) {
   const imgSrc = (e) =>
     embed ? e.screenshot : `images/${String(num.get(e)).padStart(3, '0')}.png`;
+  const included = entries.filter((e) => num.has(e));
 
   let md = `# Errata — correction proposals\n\n`;
   md += `**Exported:** ${new Date().toLocaleString()} &nbsp;·&nbsp; `;
-  md += `**Proposals:** ${entries.length}\n\n---\n`;
+  md += `**Proposals:** ${included.length}\n\n---\n`;
 
   md += `\n## Overview\n\n`;
   md += `| # | Page | Selector | Current | Proposed |\n`;
   md += `|---|------|----------|---------|----------|\n`;
-  for (const e of entries) {
+  for (const e of included) {
     md += `| ${num.get(e)} | ${mdPageLink(e.url, truncate(e.title || e.url, 30))}` +
       ` | ${escCode(truncate(e.selector, 30))}` +
       ` | ${escCell(truncate(e.oldText, 45))} | ${escCell(truncate(e.newText, 45))} |\n`;
@@ -326,11 +374,18 @@ function buildMarkdown(byUrl, num, embed) {
   return md;
 }
 
+function exportSelection() {
+  const chosen = selectedEntries();
+  if (entries.length && !chosen.length) alert('Select at least one proposal to export.');
+  return chosen;
+}
+
 async function exportMarkdown(embed) {
-  if (!entries.length) return;
+  const chosen = exportSelection();
+  if (!chosen.length) return;
   const ts = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 16);
   const dir = `errata-exports/${ts}`;
-  const byUrl = groupByUrl();
+  const byUrl = groupByUrl(chosen);
   const num = numbering(byUrl);
 
   if (!embed) {
@@ -345,7 +400,7 @@ async function exportMarkdown(embed) {
         );
       }
     }
-    for (const e of entries) {
+    for (const e of chosen) {
       if (!e.screenshot) continue;
       const name = `images/${String(num.get(e)).padStart(3, '0')}.png`;
       download(dataUrlToBlob(e.screenshot), `${dir}/${name}`);
@@ -365,7 +420,14 @@ async function exportBackupZip() {
     alert('Backup libraries failed to load (vendor/jszip.min.js + backup.js).');
     return;
   }
-  const blob = await Backup.zipBackup(JSZip, entries, pages, {
+  const chosen = exportSelection();
+  if (entries.length && !chosen.length) return;
+  let chosenPages = pages;
+  if (chosen.length < entries.length) {
+    const urls = new Set(chosen.map((e) => e.url));
+    chosenPages = Object.fromEntries(Object.entries(pages).filter(([url]) => urls.has(url)));
+  }
+  const blob = await Backup.zipBackup(JSZip, chosen, chosenPages, {
     appVersion: chrome.runtime.getManifest().version,
   });
   const ts = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 16);
@@ -448,7 +510,15 @@ document.getElementById('import-file').addEventListener('change', async (ev) => 
     alert('Import failed: ' + (err && err.message ? err.message : err));
   }
 });
-document.getElementById('print').addEventListener('click', () => window.print());
+document.getElementById('select-all').addEventListener('change', (ev) => {
+  unchecked.clear();
+  if (!ev.target.checked) for (const e of entries) unchecked.add(selectionKey(e));
+  updateSelection();
+});
+document.getElementById('print').addEventListener('click', () => {
+  if (entries.length && !exportSelection().length) return;
+  window.print();
+});
 document.getElementById('clear').addEventListener('click', async () => {
   if (confirm('Delete all stored proposals?')) {
     entries = [];

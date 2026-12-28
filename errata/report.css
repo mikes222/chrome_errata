@@ -105,11 +105,27 @@ button.danger { background: #fee2e2; color: #b91c1c; }
 .card .row { display: flex; gap: 8px; margin-top: 6px; justify-content: flex-end; }
 .card .del { background: transparent; color: #b91c1c; font-size: 12px; padding: 4px 8px; }
 
+#selection {
+  display: none; align-items: center; gap: 12px; margin-bottom: 12px;
+  font-size: 13px; color: #374151;
+}
+#selection label, .select-item { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+#selection-count { color: #6b7280; }
+.card .select-item {
+  grid-column: 1 / -1; justify-self: start;
+  font-size: 12px; color: #6b7280;
+}
+.card .select-item input { width: auto; margin: 0; padding: 0; }
+.card.unselected { opacity: .6; }
+
 @media print {
+  .group.unselected, .card.unselected { display: none !important; }
+  .card .num { font-size: 0; }
+  .card .num::after { content: attr(data-print-num); font-size: 15px; }
   body { background: #fff; padding: 0; }
   .no-print, .card .row, .card textarea, .card input { display: none !important; }
   .card { border: 1px solid #ccc; }
-  .card .print-only { display: block !important; }
+  .card .print-only, .print-meta { display: block !important; }
 }
 .print-only { display: none; }
 .card .new-print {
